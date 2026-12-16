@@ -1,37 +1,37 @@
-Sort  (cost=1409.48..1409.50 rows=5 width=23) (actual time=11.579..11.584 rows=5 loops=1)
+Sort  (cost=1409.48..1409.50 rows=5 width=23) (actual time=11.939..11.943 rows=5 loops=1)
   Sort Key: (count(*)) DESC, rt.name
   Sort Method: quicksort  Memory: 25kB
   Buffers: shared hit=1074
-  ->  GroupAggregate  (cost=1407.83..1409.43 rows=5 width=23) (actual time=11.136..11.511 rows=5 loops=1)
+  ->  GroupAggregate  (cost=1407.83..1409.43 rows=5 width=23) (actual time=11.498..11.873 rows=5 loops=1)
         Group Key: rt.name
         Buffers: shared hit=1068
-        ->  Sort  (cost=1407.83..1408.35 rows=206 width=15) (actual time=11.043..11.157 rows=1923 loops=1)
+        ->  Sort  (cost=1407.83..1408.35 rows=206 width=15) (actual time=11.403..11.525 rows=1923 loops=1)
               Sort Key: rt.name
               Sort Method: quicksort  Memory: 172kB
               Buffers: shared hit=1068
-              ->  Hash Join  (cost=204.84..1399.91 rows=206 width=15) (actual time=0.978..10.027 rows=1923 loops=1)
+              ->  Hash Join  (cost=204.84..1399.91 rows=206 width=15) (actual time=0.982..10.355 rows=1923 loops=1)
                     Hash Cond: (r.record_type_id = rt.id)
                     Buffers: shared hit=1068
-                    ->  Nested Loop  (cost=203.73..1397.80 rows=206 width=2) (actual time=0.911..9.335 rows=1923 loops=1)
+                    ->  Nested Loop  (cost=203.73..1397.80 rows=206 width=2) (actual time=0.925..9.670 rows=1923 loops=1)
                           Buffers: shared hit=1067
-                          ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.022..0.029 rows=1 loops=1)
+                          ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.013..0.022 rows=1 loops=1)
                                 Filter: ((name)::text = 'Воркута'::text)
                                 Rows Removed by Filter: 25
                                 Buffers: shared hit=1
-                          ->  Bitmap Heap Scan on record r  (cost=203.73..1394.42 rows=206 width=18) (actual time=0.877..9.049 rows=1923 loops=1)
+                          ->  Bitmap Heap Scan on record r  (cost=203.73..1394.42 rows=206 width=18) (actual time=0.899..9.383 rows=1923 loops=1)
                                 Recheck Cond: ((lat >= (place.lat - '1.3503295321941378'::double precision)) AND (lat <= (place.lat + '1.3503295321941378'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.023541977038213594'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.023541977038213594'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))))
                                 Filter: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(lat))) * power(sin((radians((lon - place.lon)) / '2'::double precision)), '2'::double precision)))))) <= '150000'::double precision)
                                 Heap Blocks: exact=1053
                                 Buffers: shared hit=1066
-                                ->  Bitmap Index Scan on idx_record_lat_lon  (cost=0.00..203.67 rows=617 width=0) (actual time=0.657..0.657 rows=1923 loops=1)
+                                ->  Bitmap Index Scan on idx_record_lat_lon  (cost=0.00..203.67 rows=617 width=0) (actual time=0.690..0.690 rows=1923 loops=1)
                                       Index Cond: ((lat >= (place.lat - '1.3503295321941378'::double precision)) AND (lat <= (place.lat + '1.3503295321941378'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.023541977038213594'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.023541977038213594'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))))
                                       Buffers: shared hit=13
-                    ->  Hash  (cost=1.05..1.05 rows=5 width=17) (actual time=0.045..0.045 rows=5 loops=1)
+                    ->  Hash  (cost=1.05..1.05 rows=5 width=17) (actual time=0.037..0.038 rows=5 loops=1)
                           Buckets: 1024  Batches: 1  Memory Usage: 9kB
                           Buffers: shared hit=1
-                          ->  Seq Scan on record_type rt  (cost=0.00..1.05 rows=5 width=17) (actual time=0.026..0.029 rows=5 loops=1)
+                          ->  Seq Scan on record_type rt  (cost=0.00..1.05 rows=5 width=17) (actual time=0.019..0.021 rows=5 loops=1)
                                 Buffers: shared hit=1
 Planning:
   Buffers: shared hit=516
-Planning Time: 22.052 ms
-Execution Time: 12.022 ms
+Planning Time: 20.770 ms
+Execution Time: 12.344 ms

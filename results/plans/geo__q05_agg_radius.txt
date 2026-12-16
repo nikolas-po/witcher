@@ -1,31 +1,31 @@
-Sort  (cost=109.69..109.78 rows=33 width=59) (actual time=47.179..47.184 rows=33 loops=1)
+Sort  (cost=109.75..109.84 rows=33 width=59) (actual time=50.782..50.787 rows=33 loops=1)
   Sort Key: (count(*)) DESC, f.name
   Sort Method: quicksort  Memory: 27kB
-  Buffers: shared hit=13102
-  ->  HashAggregate  (cost=108.37..108.86 rows=33 width=59) (actual time=47.092..47.111 rows=33 loops=1)
+  Buffers: shared hit=13098
+  ->  HashAggregate  (cost=108.43..108.92 rows=33 width=59) (actual time=50.701..50.722 rows=33 loops=1)
         Group Key: f.name
         Batches: 1  Memory Usage: 24kB
-        Buffers: shared hit=13096
-        ->  Hash Join  (cost=2.15..95.28 rows=1745 width=21) (actual time=10.012..43.464 rows=12134 loops=1)
+        Buffers: shared hit=13092
+        ->  Hash Join  (cost=2.15..95.29 rows=1751 width=21) (actual time=9.691..46.861 rows=12134 loops=1)
               Hash Cond: (r.faction_id = f.id)
-              Buffers: shared hit=13096
-              ->  Nested Loop  (cost=0.40..88.37 rows=1745 width=4) (actual time=9.953..40.513 rows=12134 loops=1)
-                    Buffers: shared hit=13095
-                    ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.018..0.023 rows=1 loops=1)
+              Buffers: shared hit=13092
+              ->  Nested Loop  (cost=0.40..88.37 rows=1751 width=4) (actual time=9.629..43.893 rows=12134 loops=1)
+                    Buffers: shared hit=13091
+                    ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.019..0.023 rows=1 loops=1)
                           Filter: ((name)::text = 'Сыктывкар'::text)
                           Rows Removed by Filter: 25
                           Buffers: shared hit=1
-                    ->  Index Scan using sp_record_geom on record r  (cost=0.40..86.99 rows=5 width=36) (actual time=9.898..39.188 rows=12134 loops=1)
+                    ->  Index Scan using sp_record_geom on record r  (cost=0.40..86.99 rows=5 width=36) (actual time=9.574..42.656 rows=12134 loops=1)
                           Index Cond: (geom && _st_expand(place.geom, '100000'::double precision))
                           Filter: st_dwithin(geom, place.geom, '100000'::double precision, false)
                           Rows Removed by Filter: 1328
-                          Buffers: shared hit=13094
-              ->  Hash  (cost=1.33..1.33 rows=33 width=21) (actual time=0.043..0.043 rows=33 loops=1)
+                          Buffers: shared hit=13090
+              ->  Hash  (cost=1.33..1.33 rows=33 width=21) (actual time=0.041..0.042 rows=33 loops=1)
                     Buckets: 1024  Batches: 1  Memory Usage: 10kB
                     Buffers: shared hit=1
-                    ->  Seq Scan on faction f  (cost=0.00..1.33 rows=33 width=21) (actual time=0.027..0.031 rows=33 loops=1)
+                    ->  Seq Scan on faction f  (cost=0.00..1.33 rows=33 width=21) (actual time=0.025..0.029 rows=33 loops=1)
                           Buffers: shared hit=1
 Planning:
-  Buffers: shared hit=657
-Planning Time: 25.828 ms
-Execution Time: 47.687 ms
+  Buffers: shared hit=659
+Planning Time: 24.501 ms
+Execution Time: 51.312 ms

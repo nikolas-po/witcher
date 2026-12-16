@@ -1,36 +1,36 @@
-Sort  (cost=635.41..635.47 rows=26 width=23) (actual time=6.147..6.152 rows=5 loops=1)
+Sort  (cost=635.41..635.47 rows=26 width=23) (actual time=6.199..6.204 rows=5 loops=1)
   Sort Key: (count(*)) DESC, p.name
   Sort Method: quicksort  Memory: 25kB
   Buffers: shared hit=25
-  ->  HashAggregate  (cost=634.54..634.80 rows=26 width=23) (actual time=6.019..6.025 rows=5 loops=1)
+  ->  HashAggregate  (cost=634.54..634.80 rows=26 width=23) (actual time=6.089..6.095 rows=5 loops=1)
         Group Key: p.name
         Batches: 1  Memory Usage: 24kB
         Buffers: shared hit=19
-        ->  Nested Loop  (cost=4.61..548.00 rows=17308 width=15) (actual time=0.390..2.955 rows=9616 loops=1)
+        ->  Nested Loop  (cost=4.61..548.00 rows=17308 width=15) (actual time=0.295..2.906 rows=9616 loops=1)
               Buffers: shared hit=19
-              ->  Hash Semi Join  (cost=4.32..5.75 rows=9 width=19) (actual time=0.157..0.187 rows=5 loops=1)
+              ->  Hash Semi Join  (cost=4.32..5.75 rows=9 width=19) (actual time=0.131..0.158 rows=5 loops=1)
                     Hash Cond: (p.id = p_1.id)
                     Buffers: shared hit=3
-                    ->  Seq Scan on place p  (cost=0.00..1.26 rows=26 width=17) (actual time=0.025..0.034 rows=26 loops=1)
+                    ->  Seq Scan on place p  (cost=0.00..1.26 rows=26 width=17) (actual time=0.014..0.022 rows=26 loops=1)
                           Buffers: shared hit=1
-                    ->  Hash  (cost=4.21..4.21 rows=9 width=2) (actual time=0.111..0.113 rows=5 loops=1)
+                    ->  Hash  (cost=4.21..4.21 rows=9 width=2) (actual time=0.100..0.102 rows=5 loops=1)
                           Buckets: 1024  Batches: 1  Memory Usage: 9kB
                           Buffers: shared hit=2
-                          ->  Nested Loop  (cost=0.00..4.21 rows=9 width=2) (actual time=0.056..0.094 rows=5 loops=1)
+                          ->  Nested Loop  (cost=0.00..4.21 rows=9 width=2) (actual time=0.050..0.087 rows=5 loops=1)
                                 Join Filter: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((p_1.lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(p_1.lat))) * power(sin((radians((p_1.lon - place.lon)) / '2'::double precision)), '2'::double precision)))))) <= '80000'::double precision)
                                 Rows Removed by Join Filter: 21
                                 Buffers: shared hit=2
-                                ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.018..0.020 rows=1 loops=1)
+                                ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.018..0.019 rows=1 loops=1)
                                       Filter: ((name)::text = 'Сыктывкар'::text)
                                       Rows Removed by Filter: 25
                                       Buffers: shared hit=1
                                 ->  Seq Scan on place p_1  (cost=0.00..1.26 rows=26 width=18) (actual time=0.005..0.008 rows=26 loops=1)
                                       Buffers: shared hit=1
-              ->  Index Only Scan using idx_record_place_id on record r  (cost=0.29..41.02 rows=1923 width=2) (actual time=0.065..0.353 rows=1923 loops=5)
+              ->  Index Only Scan using idx_record_place_id on record r  (cost=0.29..41.02 rows=1923 width=2) (actual time=0.055..0.338 rows=1923 loops=5)
                     Index Cond: (place_id = p.id)
                     Heap Fetches: 0
                     Buffers: shared hit=16
 Planning:
   Buffers: shared hit=481
-Planning Time: 20.548 ms
-Execution Time: 6.440 ms
+Planning Time: 18.096 ms
+Execution Time: 6.471 ms

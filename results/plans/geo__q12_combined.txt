@@ -1,39 +1,39 @@
-Limit  (cost=1887.13..1887.17 rows=15 width=98) (actual time=42.809..42.816 rows=15 loops=1)
-  Buffers: shared hit=7500
-  ->  Sort  (cost=1887.13..1887.49 rows=143 width=98) (actual time=42.802..42.807 rows=15 loops=1)
+Limit  (cost=1899.69..1899.73 rows=15 width=99) (actual time=32.545..32.550 rows=15 loops=1)
+  Buffers: shared hit=7505
+  ->  Sort  (cost=1899.69..1900.05 rows=144 width=99) (actual time=32.538..32.542 rows=15 loops=1)
         Sort Key: (round(((st_distance(r.geom, place.geom, false) / '1000'::double precision))::numeric, 3)), r.id
-        Sort Method: top-N heapsort  Memory: 27kB
-        Buffers: shared hit=7500
-        ->  Hash Join  (cost=3.22..1883.62 rows=143 width=98) (actual time=13.366..42.142 rows=611 loops=1)
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=7505
+        ->  Hash Join  (cost=3.22..1896.16 rows=144 width=99) (actual time=11.225..32.077 rows=611 loops=1)
               Hash Cond: (r.faction_id = f.id)
-              Buffers: shared hit=7494
-              ->  Hash Join  (cost=1.48..92.89 rows=143 width=113) (actual time=13.227..38.842 rows=611 loops=1)
+              Buffers: shared hit=7499
+              ->  Hash Join  (cost=1.48..92.91 rows=144 width=114) (actual time=11.121..29.775 rows=611 loops=1)
                     Hash Cond: (r.record_type_id = rt.id)
-                    Buffers: shared hit=7493
-                    ->  Nested Loop  (cost=0.40..88.35 rows=714 width=115) (actual time=13.175..38.089 rows=2326 loops=1)
-                          Buffers: shared hit=7492
-                          ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.017..0.022 rows=1 loops=1)
+                    Buffers: shared hit=7498
+                    ->  Nested Loop  (cost=0.40..88.35 rows=719 width=116) (actual time=11.064..29.317 rows=2326 loops=1)
+                          Buffers: shared hit=7497
+                          ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.017..0.020 rows=1 loops=1)
                                 Filter: ((name)::text = 'Печора'::text)
                                 Rows Removed by Filter: 25
                                 Buffers: shared hit=1
-                          ->  Index Scan using sp_record_geom on record r  (cost=0.40..87.00 rows=2 width=83) (actual time=13.108..37.553 rows=2326 loops=1)
+                          ->  Index Scan using sp_record_geom on record r  (cost=0.40..87.00 rows=2 width=84) (actual time=11.000..28.923 rows=2326 loops=1)
                                 Index Cond: (geom && _st_expand(place.geom, '120000'::double precision))
                                 Filter: ((danger_level >= 4) AND st_dwithin(geom, place.geom, '120000'::double precision, false))
                                 Rows Removed by Filter: 5320
-                                Buffers: shared hit=7491
-                    ->  Hash  (cost=1.06..1.06 rows=1 width=2) (actual time=0.035..0.036 rows=1 loops=1)
+                                Buffers: shared hit=7496
+                    ->  Hash  (cost=1.06..1.06 rows=1 width=2) (actual time=0.028..0.029 rows=1 loops=1)
                           Buckets: 1024  Batches: 1  Memory Usage: 9kB
                           Buffers: shared hit=1
-                          ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.026..0.028 rows=1 loops=1)
+                          ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.024..0.025 rows=1 loops=1)
                                 Filter: ((name)::text = 'монстр'::text)
                                 Rows Removed by Filter: 4
                                 Buffers: shared hit=1
-              ->  Hash  (cost=1.33..1.33 rows=33 width=21) (actual time=0.053..0.054 rows=33 loops=1)
+              ->  Hash  (cost=1.33..1.33 rows=33 width=21) (actual time=0.040..0.041 rows=33 loops=1)
                     Buckets: 1024  Batches: 1  Memory Usage: 10kB
                     Buffers: shared hit=1
-                    ->  Seq Scan on faction f  (cost=0.00..1.33 rows=33 width=21) (actual time=0.024..0.030 rows=33 loops=1)
+                    ->  Seq Scan on faction f  (cost=0.00..1.33 rows=33 width=21) (actual time=0.020..0.026 rows=33 loops=1)
                           Buffers: shared hit=1
 Planning:
-  Buffers: shared hit=695
-Planning Time: 46.766 ms
-Execution Time: 43.898 ms
+  Buffers: shared hit=697
+Planning Time: 27.063 ms
+Execution Time: 33.619 ms

@@ -1,29 +1,29 @@
-Limit  (cost=0.28..452.52 rows=10 width=106) (actual time=15.128..16.958 rows=10 loops=1)
-  Buffers: shared hit=322
-  ->  Nested Loop  (cost=0.28..13703.25 rows=303 width=106) (actual time=15.124..16.952 rows=10 loops=1)
+Limit  (cost=0.28..453.31 rows=10 width=107) (actual time=9.888..11.360 rows=10 loops=1)
+  Buffers: shared hit=320
+  ->  Nested Loop  (cost=0.28..13727.25 rows=303 width=107) (actual time=9.885..11.355 rows=10 loops=1)
         Join Filter: (r.record_type_id = rt.id)
         Rows Removed by Join Filter: 27
-        Buffers: shared hit=322
-        ->  Nested Loop  (cost=0.28..9814.69 rows=1515 width=100) (actual time=15.021..16.762 rows=37 loops=1)
+        Buffers: shared hit=320
+        ->  Nested Loop  (cost=0.28..9838.69 rows=1515 width=101) (actual time=9.818..11.235 rows=37 loops=1)
               Join Filter: (r.faction_id = f.id)
               Rows Removed by Join Filter: 121
-              Buffers: shared hit=321
-              ->  Index Scan using sp_record_geom on record r  (cost=0.28..9063.28 rows=50000 width=83) (actual time=14.703..16.509 rows=158 loops=1)
+              Buffers: shared hit=319
+              ->  Index Scan using sp_record_geom on record r  (cost=0.28..9087.28 rows=50000 width=84) (actual time=9.639..11.123 rows=158 loops=1)
                     Order By: (geom <-> '0101000020E6100000EC2FBB270F6B49404BC8073D9BD54E40'::geography)
-                    Buffers: shared hit=320
-              ->  Materialize  (cost=0.00..1.42 rows=1 width=21) (actual time=0.001..0.001 rows=1 loops=158)
+                    Buffers: shared hit=318
+              ->  Materialize  (cost=0.00..1.42 rows=1 width=21) (actual time=0.000..0.000 rows=1 loops=158)
                     Buffers: shared hit=1
-                    ->  Seq Scan on faction f  (cost=0.00..1.41 rows=1 width=21) (actual time=0.132..0.138 rows=1 loops=1)
+                    ->  Seq Scan on faction f  (cost=0.00..1.41 rows=1 width=21) (actual time=0.035..0.038 rows=1 loops=1)
                           Filter: ((name)::text = 'Нежить'::text)
                           Rows Removed by Filter: 32
                           Buffers: shared hit=1
-        ->  Materialize  (cost=0.00..1.07 rows=1 width=2) (actual time=0.001..0.001 rows=1 loops=37)
+        ->  Materialize  (cost=0.00..1.07 rows=1 width=2) (actual time=0.000..0.000 rows=1 loops=37)
               Buffers: shared hit=1
-              ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.018..0.020 rows=1 loops=1)
+              ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.010..0.011 rows=1 loops=1)
                     Filter: ((name)::text = 'монстр'::text)
                     Rows Removed by Filter: 4
                     Buffers: shared hit=1
 Planning:
-  Buffers: shared hit=528
-Planning Time: 34.390 ms
-Execution Time: 17.587 ms
+  Buffers: shared hit=530
+Planning Time: 23.518 ms
+Execution Time: 11.911 ms

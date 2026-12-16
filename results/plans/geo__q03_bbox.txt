@@ -1,21 +1,21 @@
-Gather Merge  (cost=25129.54..25355.63 rows=1966 width=47) (actual time=88.942..98.757 rows=2306 loops=1)
+Gather Merge  (cost=23079.61..23303.98 rows=1951 width=48) (actual time=92.355..129.259 rows=2306 loops=1)
   Workers Planned: 1
   Workers Launched: 1
-  Buffers: shared hit=1957
-  ->  Sort  (cost=24129.53..24134.44 rows=1966 width=47) (actual time=63.323..63.400 rows=1153 loops=2)
+  Buffers: shared hit=1958
+  ->  Sort  (cost=22079.60..22084.48 rows=1951 width=48) (actual time=66.188..66.258 rows=1153 loops=2)
         Sort Key: id
-        Sort Method: quicksort  Memory: 218kB
-        Buffers: shared hit=1957
-        Worker 0:  Sort Method: quicksort  Memory: 93kB
-        ->  Parallel Bitmap Heap Scan on record r  (cost=131.79..24021.98 rows=1966 width=47) (actual time=13.339..62.060 rows=1153 loops=2)
+        Sort Method: quicksort  Memory: 210kB
+        Buffers: shared hit=1958
+        Worker 0:  Sort Method: quicksort  Memory: 101kB
+        ->  Parallel Bitmap Heap Scan on record r  (cost=121.68..21972.98 rows=1951 width=48) (actual time=11.862..64.707 rows=1153 loops=2)
               Filter: st_intersects(geom, '0103000020E610000001000000050000006666666666C64A409A99999999B94F406666666666C64A409A99999999D94F40CDCCCCCCCCEC4A409A99999999D94F40CDCCCCCCCCEC4A409A99999999B94F406666666666C64A409A99999999B94F40'::geography)
               Rows Removed by Filter: 599
-              Heap Blocks: exact=1012
-              Buffers: shared hit=1949
-              ->  Bitmap Index Scan on sp_record_geom  (cost=0.00..130.96 rows=3024 width=0) (actual time=1.455..1.456 rows=3504 loops=1)
+              Heap Blocks: exact=961
+              Buffers: shared hit=1950
+              ->  Bitmap Index Scan on sp_record_geom  (cost=0.00..120.85 rows=2743 width=0) (actual time=1.716..1.717 rows=3504 loops=1)
                     Index Cond: (geom && '0103000020E610000001000000050000006666666666C64A409A99999999B94F406666666666C64A409A99999999D94F40CDCCCCCCCCEC4A409A99999999D94F40CDCCCCCCCCEC4A409A99999999B94F406666666666C64A409A99999999B94F40'::geography)
-                    Buffers: shared hit=47
+                    Buffers: shared hit=52
 Planning:
-  Buffers: shared hit=388
-Planning Time: 23.125 ms
-Execution Time: 100.545 ms
+  Buffers: shared hit=390
+Planning Time: 17.592 ms
+Execution Time: 130.978 ms

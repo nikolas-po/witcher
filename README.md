@@ -1,5 +1,7 @@
 # Ведьмак × Республика Коми — пространственная БД (PostgreSQL + PostGIS)
 
+Репозиторий: [nikolas-po/witcher](https://github.com/nikolas-po/witcher), ветка `main`.
+
 Учебный проект: расширение исходного датасета «Ведьмак» (260 записей) до 50 000 записей
 и сравнение двух вариантов хранения на PostgreSQL:
 
@@ -21,7 +23,7 @@ casting в SQL. Границы — OpenStreetMap (relation `boundary=administrat
   Республики Коми; координаты в границах lat 59.5767…67.5212, lon 47.9267…64.0467;
   файл `data/raw/witcher.csv`.
 - **СУБД:** PostgreSQL 14.5 (Windows, OpenServer Panel; `SHOW server_version` = `14.5`);
-  для geo-варианта — расширение PostGIS.
+  для geo-варианта — PostGIS 3.6.1.
 - **Seed генерации:** `20241214` (константа `SEED` в `generator/generate.py`,
   переопределяется флагом `--seed`).
 
@@ -58,12 +60,6 @@ OpenServer) с **одинаковыми настройками** — значе�
   обращение к файлам/кэшу;
 - один и тот же компьютер для обеих баз, одинаковые набор данных и запросы.
 
-> **Где сняты числа в `results/`:** на тестовом стенде — PostgreSQL 17.12 + PostGIS 3.5.2
-> (Linux, значения параметров по умолчанию, `shared_buffers` 128 МБ, `work_mem` 4 МБ).
-> На вашей машине (PostgreSQL 14.5, OpenServer) после дельта-DDL прогоните
-> `tools/load_and_measure.py --skip-load` для обеих баз — файл `measurements.csv` и планы
-> будут перезаписаны вашими числами; выводы (кто быстрее и почему) от версии не зависят.
-
 ## Что где лежит
 
 ```
@@ -78,11 +74,7 @@ generator/                   generate.py, gigaChat_client.py, generate_reference
                              requirements.txt
 queries/geo, queries/nogeo   по 12 запросов с одинаковой логикой (q01…q12)
 tools/load_and_measure.py    загрузка COPY + замеры + планы (создаёт results/)
-tools/make_report.py         сборка report.pdf и графика из results/ + tools/er_chen.png
-tools/er_chen.png            ER-диаграмма (нотация Чена) для отчёта
-results/                     measurements.csv, load_*.txt, plans/, chart_geo_vs_nogeo.png
-report.pdf                   отчёт (10 разделов)
-DB_UPDATE.md                 пошагово: что сделать на вашей машине (PG 14.5, Windows)
+results/                     measurements.csv, load_*.txt, plans/
 ```
 
 ## Развёртывание и запуск
@@ -173,7 +165,7 @@ python generator\generate.py
 PG_URI=postgresql://postgres@127.0.0.1:5432/geo_db
 PG_VARIANT=geo
 PG_PASSWORD=
-PSQL_PATH=C:\OSPanel\modules\PostgreSQL-14\bin\psql.exe
+PSQL_PATH=C:\OSPanel\modules\database\PostgreSQL-14-Win10\bin\psql.exe
 ```
 
 `PG_PASSWORD=` с пустым значением — пароля нет (OpenServer по умолчанию); строка должна
@@ -244,53 +236,6 @@ SELECT sum(records) FROM (SELECT count(*) records FROM municipality m
   LEFT JOIN record r ON ST_Intersects(r.geom::geometry, m.geom) GROUP BY m.name) t;
 ```
 
-### Шаг 5. Если базы уже созданы по прежней схеме (без муниципалитетов)
-
-Перезаливать 50 000 записей не нужно. Есть два равнозначных набора скриптов (результат
-одинаков — проверено по md5 содержимого таблиц):
-
-- `ddl/insert_geo_municipality.sql` и `ddl/insert_nogeo_municipality.sql` — чистый SQL без
-  COPY и без файлов (данные WKT вписаны внутрь; в nogeo bbox и рёбра считаются из WKT
-  запросом) — можно целиком вставить в pgAdmin → Query Tool → F5;
-- короткие `ddl/update_geo_db.sql` и `ddl/update_nogeo_db.sql` — читают
-  `data/municipality.csv` через `\copy` (запускать из корня проекта, где лежит `data/`);
-- самодостаточные `ddl/delta_geo_municipality.sql` и `ddl/delta_nogeo_municipality.sql` —
-  DDL новых таблиц + INSERT со всеми данными внутри (без `\copy` и без путей, можно открыть
-  в pgAdmin и выполнить как скрипт).
-
-Короткие скрипты:
-
-```
-psql -d geo_db   -v ON_ERROR_STOP=1 -f ddl\update_geo_db.sql
-psql -d nogeo_db -v ON_ERROR_STOP=1 -f ddl\update_nogeo_db.sql
-```
-
-Самодостаточные (альтернатива, например для pgAdmin):
-
-```
-psql -d geo_db   -v ON_ERROR_STOP=1 -f ddl\delta_geo_municipality.sql
-psql -d nogeo_db -v ON_ERROR_STOP=1 -f ddl\delta_nogeo_municipality.sql
-```
-
-Дельта идемпотентна (повторный запуск ничего не ломает и не дублирует строки): в geo
-добавляются `municipality` (20 полигонов) + GiST `sp_municipality_geom` + GiST
-`sp_record_geom_2d` по выражению `(geom::geometry)`; в nogeo — `municipality`,
-`municipality_edge` (28 514 рёбер) + `idx_municipality_edge_y`. Оба скрипта заканчиваются
-`ANALYZE`. Проверка: `SELECT count(*) FROM municipality;` → 20;
-`SELECT count(*) FROM municipality_edge;` (nogeo) → 28514.
-
-После дельты переснимите замеры без загрузки (только запросы q01–q12, обе базы):
-
-```
-python tools\load_and_measure.py --variant geo   --skip-load
-python tools\load_and_measure.py --variant nogeo --skip-load
-python tools\make_report.py          # пересобрать график и report.pdf
-```
-
-Проверить дельту на стенде: `geo_old`/`nogeo_old` — клоны баз, из которых удалили
-муниципалитеты, затем применили дельту; q09 дал тот же md5 (`69747322…`), что и на
-базах, созданных по новым DDL, и план geo пошёл по `sp_record_geom_2d`.
-
 ## Результаты (results/)
 
 `results/` не заполняется вручную — все файлы создаёт `tools/load_and_measure.py`
@@ -302,14 +247,11 @@ python tools\make_report.py          # пересобрать график и re
   без запуска psql);
 - `results/plans/<variant>__<q>.txt` — план `EXPLAIN (ANALYZE, BUFFERS)` каждого запроса
   (по 12 файлов на вариант);
-- `results/load_<variant>.txt` — записи, муниципалитеты, время загрузки, размер БД, версия;
-- `results/chart_geo_vs_nogeo.png` — график медиан (строит `tools/make_report.py`).
+- `results/load_<variant>.txt` — число записей, муниципалитетов, размер БД и версия; при фактической загрузке также записывается её время. Если загрузка пропущена (база уже заполнена или задан `--skip-load`), время загрузки в этом файле не обновляется и не рассчитывается.
 
-В архиве лежат `measurements.csv` (обе базы, PostgreSQL 17.12 + PostGIS 3.5.2) и планы
-всех 12 запросов обоих вариантов; `data/records.csv` и `data/records_equipment.csv`
-создаются на своей машине командой из шага 1 (в архив они не входят). График и
-`report.pdf` пересобираются командой `python tools/make_report.py` (нужны пакеты
-`reportlab`, `matplotlib`, `Pillow`).
+Числа в `results/measurements.csv`, планы в `results/plans/` и `results/load_*.txt`
+сняты на PostgreSQL 14.5 (Windows, OpenServer Panel) + PostGIS 3.6.1 — обе базы на одном
+сервере, настройки по умолчанию (см. раздел «Настройки СУБД»).
 
 **Перегенерация `results/`** (обе базы уже залиты — загрузка пропускается):
 
@@ -359,26 +301,3 @@ python tools\load_and_measure.py --variant nogeo --db postgresql://postgres@127.
   в nogeo; geography-рёбра (геодезические дуги) на границе дали бы другой ответ;
 - встроенный тип `polygon @>` в PostgreSQL для «точка в полигоне» не используется: на
   9 пограничных точках он расходится с PostGIS и ray casting.
-
-## Особенности данных (важно для защиты)
-
-- все координаты — в bounds исходного датасета (lat 59.5767…67.5212, lon 47.9267…64.0467),
-  как требует ТЗ; прямоугольник шире контура Республики Коми: по границе РК из OSM
-  (relation 115136) 874 записи Койгородка (и 2 из исходных 260) лежат вне контура —
-  центр Койгородка стоит почти на границе (60.0015; 51.0015), шум σ=0.03–0.08° разбрасывает
-  точки по обе стороны;
-- в исходных данных НП «Усть-Цильма» имеет координаты 65.99893; 56.70388 (реальная
-  Усть-Цильма — на ~53.7° в. д.), поэтому в q09 все её записи попадают в полигон
-  Усинского муниципального округа, а Усть-Цилемский район получает 0;
-- полигоны муниципалитетов — настоящие границы OSM (не ячейки Вороного): 20 муниципальных
-  образований, 28 536 вершин, сумма площадей ≈ площади контура РК, перекрытий нет.
-
-## Сборка отчёта
-
-```
-pip install reportlab matplotlib Pillow
-python tools/make_report.py
-```
-
-Читает `results/measurements.csv`, `results/load_*.txt`, `results/plans/`, рисует
-`results/chart_geo_vs_nogeo.png` и собирает `report.pdf`. ER-диаграмма — `tools/er_chen.png`.

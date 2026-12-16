@@ -1,21 +1,21 @@
-Sort  (cost=1738.38..1738.43 rows=20 width=26) (actual time=625.745..625.747 rows=20 loops=1)
+Sort  (cost=1738.38..1738.43 rows=20 width=26) (actual time=581.981..581.983 rows=20 loops=1)
   Sort Key: (count(r.id)) DESC, m.name
   Sort Method: quicksort  Memory: 26kB
-  Buffers: shared hit=361736
-  ->  HashAggregate  (cost=1737.75..1737.95 rows=20 width=26) (actual time=625.551..625.555 rows=20 loops=1)
+  Buffers: shared hit=361450
+  ->  HashAggregate  (cost=1737.75..1737.95 rows=20 width=26) (actual time=581.783..581.788 rows=20 loops=1)
         Group Key: m.name
         Batches: 1  Memory Usage: 24kB
-        Buffers: shared hit=361646
-        ->  Nested Loop Left Join  (cost=0.28..1732.75 rows=1000 width=29) (actual time=1.111..183.303 rows=49127 loops=1)
-              Buffers: shared hit=78475
-              ->  Seq Scan on municipality m  (cost=0.00..6.20 rows=20 width=22894) (actual time=0.017..0.067 rows=20 loops=1)
+        Buffers: shared hit=361360
+        ->  Nested Loop Left Join  (cost=0.28..1732.75 rows=1000 width=29) (actual time=1.084..168.963 rows=49127 loops=1)
+              Buffers: shared hit=78189
+              ->  Seq Scan on municipality m  (cost=0.00..6.20 rows=20 width=22894) (actual time=0.015..0.044 rows=20 loops=1)
                     Buffers: shared hit=6
-              ->  Index Scan using sp_record_geom_2d on record r  (cost=0.28..86.28 rows=5 width=43) (actual time=0.268..8.823 rows=2456 loops=20)
+              ->  Index Scan using sp_record_geom_2d on record r  (cost=0.28..86.28 rows=5 width=43) (actual time=0.340..8.115 rows=2456 loops=20)
                     Index Cond: ((geom)::geometry && m.geom)
                     Filter: st_intersects((geom)::geometry, m.geom)
                     Rows Removed by Filter: 1659
-                    Buffers: shared hit=78395
+                    Buffers: shared hit=78109
 Planning:
-  Buffers: shared hit=462
-Planning Time: 19.636 ms
-Execution Time: 626.351 ms
+  Buffers: shared hit=469
+Planning Time: 21.408 ms
+Execution Time: 582.602 ms
