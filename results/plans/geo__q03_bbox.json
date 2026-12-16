@@ -1,0 +1,82 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Sort",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 86.94,
+      "Total Cost": 86.95,
+      "Plan Rows": 5,
+      "Plan Width": 48,
+      "Actual Startup Time": 9.359,
+      "Actual Total Time": 9.487,
+      "Actual Rows": 2306,
+      "Actual Loops": 1,
+      "Sort Key": [
+        "id"
+      ],
+      "Sort Method": "quicksort",
+      "Sort Space Used": 335,
+      "Sort Space Type": "Memory",
+      "Shared Hit Blocks": 2229,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 0,
+      "Shared Written Blocks": 0,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0,
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "NoMovement",
+          "Index Name": "sp_record_geom_2d",
+          "Relation Name": "record",
+          "Alias": "r",
+          "Startup Cost": 0.28,
+          "Total Cost": 86.88,
+          "Plan Rows": 5,
+          "Plan Width": 48,
+          "Actual Startup Time": 1.058,
+          "Actual Total Time": 7.741,
+          "Actual Rows": 2306,
+          "Actual Loops": 1,
+          "Index Cond": "((geom)::geometry && '0103000020E610000001000000050000006666666666C64A409A99999999B94F406666666666C64A409A99999999D94F40CDCCCCCCCCEC4A409A99999999D94F40CDCCCCCCCCEC4A409A99999999B94F406666666666C64A409A99999999B94F40'::geometry)",
+          "Rows Removed by Index Recheck": 0,
+          "Filter": "st_intersects((geom)::geometry, '0103000020E610000001000000050000006666666666C64A409A99999999B94F406666666666C64A409A99999999D94F40CDCCCCCCCCEC4A409A99999999D94F40CDCCCCCCCCEC4A409A99999999B94F406666666666C64A409A99999999B94F40'::geometry)",
+          "Rows Removed by Filter": 0,
+          "Shared Hit Blocks": 2226,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        }
+      ]
+    },
+    "Planning": {
+      "Shared Hit Blocks": 360,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 0,
+      "Shared Written Blocks": 0,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0
+    },
+    "Planning Time": 18.628,
+    "Triggers": [],
+    "Execution Time": 10.405
+  }
+]

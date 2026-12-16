@@ -1,8 +1,5 @@
--- Q07. Плотность записей по сетке 0.5° × 0.5°: топ-20 самых населённых ячеек.
--- Ячейка — левый нижний угол квадрата 0.5°: floor(координата / 0.5) * 0.5.
--- В обоих вариантах считается одинаково по колонкам lat/lon (ST_SnapToGrid
--- в PostGIS округляет к ближайшей узловой точке, а не вниз, и дал бы другую сетку).
--- Параметры: cell — размер ячейки в градусах, top — число ячеек.
+-- q07_grid: Топ ячеек пространственной сетки по числу записей.
+-- Ожидаемая размерность: не более top.
 \if :{?cell}
 \else
 \set cell 0.5
@@ -11,11 +8,11 @@
 \else
 \set top 20
 \endif
-
-SELECT floor(r.lat / :cell) * :cell AS lat0,
-       floor(r.lon / :cell) * :cell AS lon0,
-       COUNT(*) AS records
-FROM record r
-GROUP BY 1, 2
-ORDER BY records DESC, lat0, lon0
+SELECT g.j * :cell AS lat0, g.i * :cell AS lon0, count(*) AS records
+FROM ST_SquareGrid(:cell, ST_MakeEnvelope(47.9267,59.5767,64.0467,67.5212,4326)) g
+JOIN record r ON ST_Intersects(r.geom::geometry,g.geom)
+ AND r.lon >= g.i * :cell AND r.lon < (g.i+1)*:cell
+ AND r.lat >= g.j * :cell AND r.lat < (g.j+1)*:cell
+GROUP BY g.i,g.j
+ORDER BY records DESC,g.j,g.i
 LIMIT :top;

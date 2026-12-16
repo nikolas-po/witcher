@@ -46,6 +46,56 @@ def load_reference():
     return ref
 
 
+from functools import lru_cache
+from shapely import wkt, prepare
+from shapely.geometry import Point
+from shapely.ops import unary_union
+
+
+# Контроль территории при генерации координат.
+def municipalities(path):
+    csv.field_size_limit(10**9)
+    with pathlib.Path(path).open(encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.DictReader(f))
+    result = []
+    for row in rows:
+        geom = wkt.loads(row['wkt'])
+        if not geom.is_valid or geom.is_empty or geom.geom_type not in ('Polygon', 'MultiPolygon'):
+            raise ValueError('Некорректный полигон муниципалитета: ' + row['name'])
+        result.append((row, geom))
+    if len(result) != 20:
+        raise ValueError('Ожидалось 20 муниципалитетов')
+    return result
+
+
+class Region:
+    def __init__(self, path):
+        self.geometry = unary_union([g for _, g in municipalities(path)])
+        if not self.geometry.is_valid:
+            raise ValueError('Объединение муниципалитетов невалидно')
+        prepare(self.geometry)
+
+    def in_bounds(self, lat, lon):
+        return BOUNDS["lon_min"] <= lon <= BOUNDS["lon_max"] and BOUNDS["lat_min"] <= lat <= BOUNDS["lat_max"]
+
+    def covers(self, lat, lon):
+        return self.in_bounds(lat, lon) and self.geometry.covers(Point(lon, lat))
+
+    def sample(self, center, rng, max_attempts=100000):
+        lat0, lon0 = center
+        for _ in range(max_attempts):
+            sigma = rng.uniform(0.03, 0.08)
+            lat, lon = round(rng.gauss(lat0, sigma), 6), round(rng.gauss(lon0, sigma), 6)
+            if self.covers(lat, lon):
+                return lat, lon
+        raise ValueError(f'Не удалось сгенерировать точку около {center}; проверьте координаты НП')
+
+
+@lru_cache(maxsize=1)
+def control_region():
+    return Region(DATA / "municipality.csv")
+
+
 def coord(pid_lat_lon, rng, bounds=BOUNDS):
     lat0, lon0 = pid_lat_lon
     while True:
@@ -196,6 +246,8 @@ def generate(total=TOTAL, seed=SEED, gc=None):
         cid, cname = rng.choice(cats_by_type[tid])
         pid = need_slots[i]
         lat, lon = coord(place_geo[pid], rng)
+        if not control_region().covers(lat, lon):
+            lat, lon = control_region().sample(place_geo[pid], random.Random(f"{seed}:{rid}"))
         race = rng.choice(list(race_lookup.values())) if tname in ("персонаж", "монстр") else ""
         rank = rng.choice(list(rank_lookup.values())) if rng.random() < 0.035 else ""
         new_rows.append(dict(
@@ -542,6 +594,10 @@ def validate(records, rec_equip, ref):
     for pid in place_ids:
         if by_place.get(pid, 0) < 100:
             errs.append(f"place_id={pid}: записей {by_place.get(pid, 0)} < 100")
+    original_ids = {r["id"] for r in csv.DictReader(open(RAW / "witcher.csv", encoding="utf-8-sig"))}
+    for r in records:
+        if r["id"] not in original_ids and not control_region().covers(float(r["lat"]), float(r["lon"])):
+            errs.append(r["id"] + ": новая точка вне контрольного региона")
     return errs
 
 
@@ -554,7 +610,16 @@ def main():
     ap.add_argument("--total", type=int, default=TOTAL, help="сколько всего записей (по умолчанию 50000)")
     ap.add_argument("--seed", type=int, default=SEED, help="seed генератора (по умолчанию 20241214)")
     ap.add_argument("--no-write", action="store_true", help="только проверить, файлы не писать")
+    ap.add_argument("--allow-original-outside", action="store_true",
+                    help="Явно сохранить исходные точки вне контрольного региона")
     a = ap.parse_args()
+    region = control_region()
+    originals = list(csv.DictReader(open(RAW / "witcher.csv", encoding="utf-8-sig")))
+    outside = [r["id"] for r in originals if not region.covers(float(r["lat"]), float(r["lon"]))]
+    if outside:
+        print("Исходные точки вне контрольного региона:", ", ".join(outside))
+        if not a.allow_original_outside:
+            raise SystemExit("Согласуйте сохранение исходных исключений; затем используйте --allow-original-outside")
 
     gc = GigaChat()
     fatal = None

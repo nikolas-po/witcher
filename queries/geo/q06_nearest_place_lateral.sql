@@ -1,21 +1,12 @@
--- Q06. Для каждого населённого пункта — ближайшая к его центру запись.
--- Вариант geo: LATERAL-подзапрос выполняется для каждой строки place (26 раз),
--- внутри — KNN по оператору <-> с GiST-индексом sp_record_geom и LIMIT 1,
--- затем JOIN подтягивает саму запись. В выборке — НП, запись и расстояние в метрах.
--- Параметров нет: обходятся все 26 НП.
-
-SELECT p.name AS place,
-       r.id,
-       r.name,
-       ROUND(d.distance_m::numeric, 3) AS distance_m
-FROM place p
+-- q06_nearest_place_lateral: Ближайший населённый пункт для каждой записи.
+-- Ожидаемая размерность: 50000.
+SELECT r.id, r.name, p.id AS nearest_place_id, p.name AS nearest_place,
+       round(ST_Distance(r.geom,p.geom,false)::numeric,3) AS distance_m
+FROM record r
 CROSS JOIN LATERAL (
-    SELECT x.id,
-           x.name,
-           ST_Distance(x.geom, p.geom, false) AS distance_m
-    FROM record x
-    ORDER BY x.geom <-> p.geom
+    SELECT x.id,x.name,x.geom
+    FROM place x
+    ORDER BY x.geom <-> r.geom, x.id
     LIMIT 1
-) d
-JOIN record r ON r.id = d.id
-ORDER BY p.name;
+) p
+ORDER BY r.id;

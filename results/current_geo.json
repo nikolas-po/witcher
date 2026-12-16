@@ -1,0 +1,10 @@
+{
+  "variant": "geo",
+  "records": "50000",
+  "record_equipment": "149737",
+  "municipality": "20",
+  "db_size_bytes": "61244195",
+  "db_size_pretty": "58 MB",
+  "postgresql": "14.5",
+  "postgis": "3.6.1"
+}

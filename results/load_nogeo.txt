@@ -1,9 +1,0 @@
-variant=nogeo
-records=50000
-record_equipment=149737
-municipality=20
-load_seconds=11.590
-db_size_bytes=52405027
-db_size_pretty=50 MB
-postgresql=14.5
-postgis=none

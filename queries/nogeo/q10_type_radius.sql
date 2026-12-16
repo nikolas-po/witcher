@@ -1,9 +1,5 @@
--- Q10. Сколько записей каждого типа находится в радиусе 150 км от Воркуты.
--- Вариант nogeo (без PostGIS): префильтр прямоугольником (dlat/dlon вычисляются
--- из радиуса и широты центра — раньше в запросе стояли «на глаз» ±1.4°/±2.9°,
--- и по долготе это давало ~124 км вместо 150), затем точная проверка
--- гаверсинусом <= радиуса и группировка по типу записи.
--- Параметры: center — НП, radius_m — радиус в метрах.
+-- q10_type_radius: Число записей каждого типа в радиусе.
+-- Ожидаемая размерность: не более 5.
 \if :{?center}
 \else
 \set center 'Воркута'
@@ -25,7 +21,8 @@ box AS (
 SELECT rt.name AS record_type,
        COUNT(*) AS records
 FROM record r
-JOIN record_type rt ON rt.id = r.record_type_id
+JOIN category cat ON cat.id = r.category_id
+JOIN record_type rt ON rt.id = cat.record_type_id
 CROSS JOIN box b
 WHERE r.lat BETWEEN b.plat - b.dlat AND b.plat + b.dlat
   AND r.lon BETWEEN b.plon - b.dlon AND b.plon + b.dlon

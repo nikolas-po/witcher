@@ -1,9 +1,0 @@
-Limit  (cost=0.28..129.64 rows=10 width=86) (actual time=14.894..15.383 rows=10 loops=1)
-  Buffers: shared hit=168
-  ->  Index Scan using sp_record_geom on record r  (cost=0.28..646837.28 rows=50000 width=86) (actual time=14.886..15.373 rows=10 loops=1)
-        Order By: (geom <-> '0101000020E6100000EC2FBB270F6B49404BC8073D9BD54E40'::geography)
-        Buffers: shared hit=168
-Planning:
-  Buffers: shared hit=335
-Planning Time: 34.916 ms
-Execution Time: 16.188 ms

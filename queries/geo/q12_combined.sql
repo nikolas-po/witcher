@@ -1,9 +1,9 @@
--- Q12. Комбинированный запрос: монстры с danger_level >= 4 в радиусе 120 км
--- от Печоры; топ-15 по расстоянию.
--- Вариант geo: ST_DWithin по GiST-индексу sp_record_geom даёт круг, JOIN'ы
--- отбирают тип «монстр» и подтягивают фракцию; сортировка по расстоянию, LIMIT.
--- Параметры: center — НП, radius_m — радиус, rtype — тип, danger_min — порог
--- опасности, top — сколько строк вернуть.
+-- q12_combined: Радиус, фракция, тип, опасность, сортировка по расстоянию и LIMIT.
+-- Ожидаемая размерность: не более top.
+\if :{?faction}
+\else
+\set faction 'Нежить'
+\endif
 \if :{?center}
 \else
 \set center 'Печора'
@@ -31,8 +31,9 @@ SELECT r.id,
        r.danger_level,
        ROUND((ST_Distance(r.geom, p.geom, false) / 1000.0)::numeric, 3) AS distance_km
 FROM record r
-JOIN record_type rt ON rt.id = r.record_type_id AND rt.name = :'rtype'
-JOIN faction f ON f.id = r.faction_id
+JOIN category cat ON cat.id = r.category_id
+JOIN record_type rt ON rt.id = cat.record_type_id AND rt.name = :'rtype'
+JOIN faction f ON f.id = r.faction_id AND f.name = :'faction'
 CROSS JOIN (SELECT geom FROM place WHERE name = :'center') p
 WHERE r.danger_level >= :danger_min
   AND ST_DWithin(r.geom, p.geom, :radius_m, false)

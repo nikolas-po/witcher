@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Загрузка CSV в PostgreSQL (COPY) и замеры запросов q01–q12; методика и команды — в README.md."""
+"""Загрузка PostgreSQL через COPY, измерения 12 запросов и JSON-планы."""
 import argparse
 import csv
+import hashlib
+import json
 import os
-import pathlib
+from pathlib import Path
 import re
 import shutil
 import statistics
@@ -11,528 +13,337 @@ import subprocess
 import tempfile
 import time
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
-DDL = ROOT / "ddl"
-QUERIES = ROOT / "queries"
-RESULTS = ROOT / "results"
-PLANS = RESULTS / "plans"
-
-# psql печатает время по локали: "Time: 12.3 ms" (en) или "Время: 12,3 мс" (ru, десятичная запятая)
-TIME_RE = re.compile(r"(?:Time|Время)\s*:\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:ms|мс)", re.IGNORECASE)
-
-
-def parse_times(text):
-    """Времена из вывода psql: запятая -> точка, cp1251-вывод тоже читаем."""
-    if isinstance(text, bytes):
-        try:
-            text = text.decode("utf-8")
-        except UnicodeDecodeError:
-            text = text.decode("cp1251", errors="replace")
-    return [float(x.replace(",", ".")) for x in TIME_RE.findall(text)]
-MEASURE_HEADER = ["query_id", "variant", "run", "time_ms", "rows", "plan_file"]
+ROOT = Path(__file__).resolve().parents[1]
+HEADER = ['query_id', 'variant', 'run', 'time_ms', 'rows', 'plan_file']
+TIME_RE = re.compile(r'(?:Time|Время)\s*:\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:ms|мс)', re.I)
+RECORD_COLUMNS = ['id', 'category_id', 'place_id', 'faction_id', 'race_id', 'rank_id',
+                  'image_id', 'work_id', 'name', 'name_orig', 'description', 'danger_level', 'lat', 'lon']
+REFERENCE_COLUMNS = {
+    'record_type': ['id', 'name'], 'category': ['id', 'record_type_id', 'name'],
+    'faction': ['id', 'name', 'parent_id'], 'race': ['id', 'name'], 'rank': ['id', 'name'],
+    'equipment': ['id', 'name'], 'image': ['id', 'filename', 'source_url'],
+    'work': ['id', 'title'], 'place': ['id', 'name', 'lat', 'lon'],
+}
 
 
-# На Windows %TEMP% может содержать кириллицу, а \copy и \o открывают файл через ANSI-кодировку
-def make_tmpdir():
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="witcher_load_"))
-    if os.name != "nt" or str(tmp).isascii():
-        return tmp
-    shutil.rmtree(tmp, ignore_errors=True)
-    cands = []
-    pub = os.environ.get("PUBLIC")
-    if pub:
-        cands.append(pathlib.Path(pub) / "witcher_load_tmp")
-    drive = os.environ.get("SystemDrive", "C:")
-    cands.append(pathlib.Path(drive + "\\") / "witcher_load_tmp")
-    for base in cands:
+def dotenv():
+    result = {}
+    path = ROOT / '.env'
+    if path.exists():
+        for line in path.read_text(encoding='utf-8-sig').splitlines():
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                key, value = line.split('=', 1)
+                result[key.strip()] = value.strip().strip('"').strip("'")
+    return result
+
+
+def find_psql(env):
+    forced = os.environ.get('PSQL_PATH') or env.get('PSQL_PATH')
+    if forced:
+        if not Path(forced).is_file():
+            raise SystemExit('PSQL_PATH указывает на несуществующий файл')
+        return forced
+    executable = shutil.which('psql')
+    if executable:
+        return executable
+    if os.name == 'nt':
+        for base in [Path('C:/OSPanel/modules/database'), Path('C:/OSPanel/modules'),
+                     Path('C:/OpenServer/modules/database'), Path('C:/OpenServer/modules'),
+                     Path('C:/Program Files/PostgreSQL')]:
+            for path in sorted(base.glob('*/bin/psql.exe'), reverse=True):
+                return str(path)
+    raise SystemExit('Не найден psql: укажите PSQL_PATH в .env')
+
+
+def temporary_dir():
+    path = Path(tempfile.mkdtemp(prefix='witcher_'))
+    if os.name != 'nt' or str(path).isascii():
+        return path
+    shutil.rmtree(path)
+    for base in [Path(os.environ.get('PUBLIC', 'C:/Users/Public')) / 'witcher_tmp', Path('C:/witcher_tmp')]:
         try:
             base.mkdir(parents=True, exist_ok=True)
-            sub = pathlib.Path(tempfile.mkdtemp(prefix="wl_", dir=str(base)))
-            if str(sub).isascii():
-                return sub
-            shutil.rmtree(sub, ignore_errors=True)
+            if str(base).isascii():
+                return Path(tempfile.mkdtemp(prefix='run_', dir=str(base)))
         except OSError:
             continue
-    return tmp
+    raise SystemExit('Не удалось создать временную папку с ASCII-путём')
 
 
-def load_dotenv(path=None):
-    path = pathlib.Path(path) if path else (ROOT / ".env")
-    if not path.exists():
-        return {}
-    out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        v = v.strip().strip('"').strip("'")
-        if v and v != "вставьте_ключ_сюда":
-            out[k.strip()] = v
-    return out
+class Database:
+    def __init__(self, executable, uri, env):
+        self.executable, self.uri = executable, uri
+        self.environment = dict(os.environ, PGCLIENTENCODING='UTF8', LC_ALL='C', LC_MESSAGES='C', LANGUAGE='C')
+        if 'PGPASSWORD' not in self.environment:
+            password = os.environ.get('PG_PASSWORD', env.get('PG_PASSWORD'))
+            if password is not None:
+                self.environment['PGPASSWORD'] = password
+
+    def run(self, script, timeout=1800):
+        result = subprocess.run(
+            [self.executable, '-X', '-w', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', self.uri],
+            input=script, capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=timeout, env=self.environment)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or 'psql завершился с ошибкой')
+        return result.stdout
+
+    def scalar(self, sql):
+        return self.run(sql, timeout=120).strip()
 
 
-def env_get(name):
-    v = os.environ.get(name)
-    if v:
-        return v
-    return load_dotenv().get(name)
+def read_csv(path):
+    csv.field_size_limit(10**9)
+    with Path(path).open(encoding='utf-8-sig', newline='') as f:
+        return list(csv.DictReader(f))
 
 
-def dotenv_has_key(name):
-    path = ROOT / ".env"
-    if not path.exists():
-        return False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            if line.split("=", 1)[0].strip() == name:
-                return True
-    return False
+def write_csv(path, rows, fields):
+    with Path(path).open('w', encoding='utf-8', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
 
 
-def find_psql():
-    forced = env_get("PSQL_PATH")
-    if forced and pathlib.Path(forced).exists():
-        return forced
-    exe = shutil.which("psql")
-    if exe:
-        return exe
-    if os.name == "nt":
-        cands = []
-        base = pathlib.Path(r"C:\Program Files\PostgreSQL")
-        if base.exists():
-            for d in sorted(base.glob("*"), reverse=True):
-                cands.append(d / "bin" / "psql.exe")
-        for root in (pathlib.Path(r"C:\OSPanel"), pathlib.Path(r"C:\OpenServer"),
-                     pathlib.Path(os.environ.get("SystemDrive", "C:") + "\\OSPanel")):
-            mods = root / "modules"
-            if mods.exists():
-                for d in sorted(mods.glob("PostgreSQL*"), reverse=True):
-                    cands.append(d / "bin" / "psql.exe")
-        for p in cands:
-            if p.exists():
-                return str(p)
-    for cand in ("/usr/lib/postgresql/*/bin/psql", "/opt/homebrew/opt/postgresql*/bin/psql"):
-        hits = sorted(pathlib.Path("/").glob(cand.lstrip("/")))
-        if hits:
-            return str(hits[-1])
-    raise SystemExit(
-        "Не найден psql: укажите путь в .env (PSQL_PATH=...\\modules\\PostgreSQL-14\\bin\\psql.exe) "
-        "или добавьте папку bin PostgreSQL в PATH")
+def atomic_json(path, value):
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(path)
 
 
-PSQL = None
-NULL_DEV = "NUL" if os.name == "nt" else "/dev/null"
-
-
-# Все ключи psql идут до -d: на Windows разбор аргументов обрывается на первом позиционном
-# аргументе, и вызов вида "psql <uri> -c ..." молча игнорирует ключи и ждёт ввод.
-def psql(db, sql, *, stdin=None, capture=True, timeout=120):
-    cmd = [PSQL, "-d", db, "-w", "-v", "ON_ERROR_STOP=1", "-At", "-q"]
-    env = dict(os.environ, LC_ALL="C", LC_MESSAGES="C", LANGUAGE="C")
-    try:
-        if stdin is not None:
-            return subprocess.run(cmd, input=stdin, capture_output=capture, text=True,
-                                  encoding="utf-8", errors="replace", timeout=timeout, env=env)
-        return subprocess.run(cmd + ["-c", sql], capture_output=capture, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout, env=env)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(
-            f"psql не ответил за {timeout} с на запрос {sql[:80]!r}.\n"
-            "Обычно это значит, что psql ждёт ввод пароля (или сервер завис).\n"
-            "Проверьте .env: PG_PASSWORD (строка должна быть даже пустой: PG_PASSWORD=),\n"
-            "PG_URI и что PostgreSQL запущен в панели OpenServer.")
-
-
-def db_name(db):
-    # из URI вида postgresql://user@host:5432/dbname?params берём только имя БД
-    path = db.split("?", 1)[0]
-    return path.rstrip("/").rsplit("/", 1)[-1]
-
-
-def split_meta(sql_text):
-    """Отделить psql-команды/комментарии (\\set, \\if, -- …) от SQL-оператора запроса."""
-    lines = sql_text.splitlines()
-    pos = 0
-    for i, ln in enumerate(lines):
-        s = ln.strip()
-        if not s or s.startswith("--") or s.startswith("\\"):
-            continue
-        pos = i
-        break
-    return "\n".join(lines[:pos]), "\n".join(lines[pos:])
-
-
-def count_output_rows(path):
-    if not path.exists():
-        return 0
-    return len([l for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()])
-
-
-def build_table_csvs(outdir, variant):
-    outdir.mkdir(parents=True, exist_ok=True)
-    for need in ("reference.csv", "records.csv", "records_equipment.csv", "municipality.csv"):
-        if not (DATA / need).exists():
-            raise SystemExit(f"Нет файла data/{need} — сначала должен отработать генератор "
-                             "(python generator/generate.py)")
-    ref = list(csv.DictReader(open(DATA / "reference.csv", encoding="utf-8")))
-    by_table = {}
-    for r in ref:
-        by_table.setdefault(r["table"], []).append(r)
-
-    def write(fname, rows, fields):
-        with open(outdir / fname, "w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
-            w.writerow(fields)
-            for r in rows:
-                w.writerow([r.get(k, "") for k in fields])
-
-    write("record_type.csv", by_table.get("record_type", []), ["id", "name"])
-    write("category.csv", by_table.get("category", []), ["id", "record_type_id", "name"])
-    write("place.csv", by_table.get("place", []), ["id", "name", "lat", "lon"])
-    write("faction.csv", by_table.get("faction", []), ["id", "name", "parent_id"])
-    write("race.csv", by_table.get("race", []), ["id", "name"])
-    write("rank.csv", by_table.get("rank", []), ["id", "name"])
-    write("equipment.csv", by_table.get("equipment", []), ["id", "name"])
-    write("image.csv", by_table.get("image", []), ["id", "filename", "source_url"])
-    write("work.csv", by_table.get("work", []), ["id", "title"])
-
-    rec = list(csv.DictReader(open(DATA / "records.csv", encoding="utf-8")))
-    rec_fields = ["id", "record_type_id", "category_id", "place_id", "faction_id",
-                  "race_id", "rank_id", "image_id", "work_id", "name", "name_orig",
-                  "description", "danger_level", "lat", "lon"]
-    write("record.csv", rec, rec_fields)
-    re_ = list(csv.DictReader(open(DATA / "records_equipment.csv", encoding="utf-8")))
-    write("record_equipment.csv", re_, ["record_id", "equipment_id"])
-
-    # муниципалитеты: geo — полигон WKT, nogeo — bbox + рёбра границы
-    with open(DATA / "municipality.csv", encoding="utf-8", newline="") as f:
-        csv.field_size_limit(10 ** 9)
-        mun = list(csv.DictReader(f))
-    if variant == "geo":
-        write("municipality.csv", mun, ["id", "name", "osm_id", "wkt"])
-    else:
-        write("municipality_bbox.csv", mun,
-              ["id", "name", "osm_id", "lon_min", "lon_max", "lat_min", "lat_max"])
-        rows = []
-        for m in mun:
-            wkt = m["wkt"]
-            body = wkt[wkt.index("((") + 2: wkt.rindex("))")]
-            for ri, part in enumerate(body.split("),(")):
-                pts = [tuple(map(float, p.split())) for p in part.split(",")]
-                for si in range(len(pts) - 1):
-                    (x1, y1), (x2, y2) = pts[si], pts[si + 1]
-                    rows.append((m["id"], ri, si + 1, x1, y1, x2, y2))
-        with open(outdir / "municipality_edge.csv", "w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["municipality_id", "ring", "seq", "x1", "y1", "x2", "y2"])
-            w.writerows(rows)
+def info(db, variant):
+    result = {
+        'variant': variant,
+        'records': db.scalar('SELECT count(*) FROM record;'),
+        'record_equipment': db.scalar('SELECT count(*) FROM record_equipment;'),
+        'municipality': db.scalar('SELECT count(*) FROM municipality;'),
+        'db_size_bytes': db.scalar('SELECT pg_database_size(current_database());'),
+        'db_size_pretty': db.scalar('SELECT pg_size_pretty(pg_database_size(current_database()));'),
+        'postgresql': db.scalar('SHOW server_version;'),
+        'postgis': db.scalar("SELECT coalesce((SELECT extversion FROM pg_extension WHERE extname='postgis'),'none');"),
+    }
+    if variant == 'nogeo':
+        result['municipality_edge'] = db.scalar('SELECT count(*) FROM municipality_edge;')
+    return result
 
 
 def load(db, variant):
-    schema = DDL / f"{variant}_schema.sql"
-    applied = psql(db, "SELECT to_regclass('public.record') IS NOT NULL;").stdout.strip()
-    if applied == "t":
-        n0 = psql(db, "SELECT count(*) FROM record;").stdout.strip()
-        if n0.isdigit() and int(n0) > 0:
-            size = psql(db, "SELECT pg_size_pretty(pg_database_size(current_database()));").stdout.strip()
-            print(f"[load] в {db_name(db)} уже {n0} записей — загрузку пропускаю "
-                  f"(размер БД {size}); для чистой загрузки пересоздайте БД или очистите таблицы")
+    exists = db.scalar("SELECT to_regclass('public.record') IS NOT NULL;") == 't'
+    if exists:
+        count = int(db.scalar('SELECT count(*) FROM record;'))
+        if count:
+            print(f'[load] в базе {count} записей; загрузка пропущена')
             return None
-    if applied != "t":
-        r = subprocess.run([PSQL, "-d", db, "-w", "-v", "ON_ERROR_STOP=1", "-q", "-f", str(schema)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=300)
-        if r.returncode != 0:
-            print(f"[load] схема {schema.name} применена не полностью — повторяю с пропуском "
-                  "существующих объектов")
-            subprocess.run([PSQL, "-d", db, "-w", "-v", "ON_ERROR_STOP=0", "-q", "-f", str(schema)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=300)
-            chk2 = psql(db, "SELECT to_regclass('public.record') IS NOT NULL;").stdout.strip()
-            if chk2 != "t":
-                raise SystemExit(f"Ошибка применения схемы {schema.name}:\n{r.stderr[-1500:]}")
-        if variant == "geo":
-            ext = psql(db, "SELECT extname FROM pg_extension WHERE extname = 'postgis';").stdout.strip()
-            if ext != "postgis":
-                raise SystemExit("Расширение postgis не установлено в этой БД: CREATE EXTENSION postgis; "
-                                 "(нужен пакет PostGIS для вашей версии PostgreSQL)")
-    else:
-        print(f"[load] схема уже есть в {db_name(db)} — применяю DDL заново с ON_ERROR_STOP=0 (таблицы не затираются)")
-        subprocess.run([PSQL, "-d", db, "-w", "-v", "ON_ERROR_STOP=0", "-q", "-f", str(schema)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=300)
+        raise RuntimeError('Обнаружена существующая пустая схема. Для первоначальной загрузки используйте новую пустую базу.')
+    # Никакого TRUNCATE и повторного применения DDL с игнорированием ошибок.
+    extra = db.scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename<>'spatial_ref_sys';")
+    if int(extra):
+        raise RuntimeError('Для загрузки нужна пустая база; существующие таблицы не изменены')
+    if variant == 'nogeo' and db.scalar("SELECT count(*) FROM pg_extension WHERE extname='postgis';") != '0':
+        raise RuntimeError('В nogeo не должно быть PostGIS')
 
-    tmp = make_tmpdir()
-    print(f"[load] временные CSV: {tmp}")
-    build_table_csvs(tmp, variant)
-    posix = lambda q: pathlib.Path(q).as_posix()
+    data = ROOT / 'data'
+    refs = read_csv(data / 'reference.csv')
+    records = read_csv(data / 'records.csv')
+    links = read_csv(data / 'records_equipment.csv')
+    if len(records) != 50000 or len({r['id'] for r in records}) != 50000:
+        raise RuntimeError('Ожидается 50000 уникальных записей')
+    categories = {r['id']: r['record_type_id'] for r in refs if r['table'] == 'category'}
+    if any(categories.get(r['category_id']) != r['record_type_id'] for r in records):
+        raise RuntimeError('В CSV расходятся типы записей и категории')
+    mun = read_csv(data / 'municipality.csv')
+    tmp = temporary_dir()
+    try:
+        for table, columns in REFERENCE_COLUMNS.items():
+            write_csv(tmp / (table + '.csv'), [r for r in refs if r['table'] == table], columns)
+        write_csv(tmp / 'record.csv', records, RECORD_COLUMNS)
+        write_csv(tmp / 'record_equipment.csv', links, ['record_id', 'equipment_id'])
+        if variant == 'geo':
+            write_csv(tmp / 'municipality.csv', mun, ['id', 'name', 'osm_id', 'wkt'])
+        else:
+            from shapely import wkt
+            boxes, edges = [], []
+            for m in mun:
+                geometry = wkt.loads(m['wkt'])
+                if not geometry.is_valid or geometry.geom_type not in ('Polygon', 'MultiPolygon'):
+                    raise RuntimeError('Невалидный полигон: ' + m['name'])
+                xmin, ymin, xmax, ymax = geometry.bounds
+                boxes.append(dict(id=m['id'], name=m['name'], osm_id=m['osm_id'],
+                                  lon_min=xmin, lon_max=xmax, lat_min=ymin, lat_max=ymax))
+                polygons = list(geometry.geoms) if geometry.geom_type == 'MultiPolygon' else [geometry]
+                for pi, poly in enumerate(polygons):
+                    for ri, ring in enumerate([poly.exterior, *poly.interiors]):
+                        coords = list(ring.coords)
+                        for seq, (a, b) in enumerate(zip(coords, coords[1:]), 1):
+                            edges.append(dict(municipality_id=m['id'], polygon_no=pi, ring_no=ri, seq=seq,
+                                              x1=a[0], y1=a[1], x2=b[0], y2=b[1]))
+            write_csv(tmp / 'municipality.csv', boxes,
+                      ['id', 'name', 'osm_id', 'lon_min', 'lon_max', 'lat_min', 'lat_max'])
+            write_csv(tmp / 'municipality_edge.csv', edges,
+                      ['municipality_id', 'polygon_no', 'ring_no', 'seq', 'x1', 'y1', 'x2', 'y2'])
 
-    rec_cols = ("id,record_type_id,category_id,place_id,faction_id,race_id,rank_id,image_id,work_id,"
-                "name,name_orig,description,danger_level,lat,lon")
-    geo_geom = variant == "geo"
+        def copy(table, filename, columns):
+            path = (tmp / filename).as_posix().replace("'", "''")
+            return f"\\copy {table}({','.join(columns)}) FROM '{path}' WITH (FORMAT csv, HEADER true)"
 
-    def copy(target, fname, cols=None):
-        tgt = f"{target}({cols})" if cols else target
-        return f"\\copy {tgt} FROM '{posix(tmp / (fname + '.csv'))}' WITH (FORMAT csv, HEADER true)"
-
-    mun_tables = "municipality" if variant == "geo" else "municipality_edge, municipality"
-    load_sql = ["BEGIN;",
-                f"TRUNCATE record_equipment, record, {mun_tables}, place, "
-                "faction, category, record_type, race, rank, equipment, image, work "
-                "RESTART IDENTITY CASCADE;"]
-    if geo_geom:
-        # geom в geo-схеме NOT NULL, а в CSV только lat/lon: грузим во временные таблицы
-        # и вычисляем geom при вставке
-        load_sql += [
-            "CREATE TEMP TABLE stg_place (id SMALLINT, name VARCHAR(100), lat DOUBLE PRECISION, lon DOUBLE PRECISION);",
-            "CREATE TEMP TABLE stg_record (id VARCHAR(12), record_type_id SMALLINT, category_id SMALLINT, "
-            "place_id SMALLINT, faction_id SMALLINT, race_id SMALLINT, rank_id SMALLINT, image_id SMALLINT, "
-            "work_id SMALLINT, name VARCHAR(255), name_orig VARCHAR(255), description TEXT, "
-            "danger_level SMALLINT, lat DOUBLE PRECISION, lon DOUBLE PRECISION);",
-            "CREATE TEMP TABLE stg_mun (id SMALLINT, name VARCHAR(100), osm_id INTEGER, wkt TEXT);",
-        ]
-    for t in ["record_type", "category", "faction", "race", "rank", "equipment", "image", "work"]:
-        load_sql.append(copy(t, t))
-    if geo_geom:
-        load_sql.append(copy("stg_place", "place"))
-        load_sql.append(copy("stg_record", "record"))
-        load_sql.append(copy("stg_mun", "municipality"))
-        load_sql.append(
-            "INSERT INTO place (id, name, lat, lon, geom) "
-            "SELECT id, name, lat, lon, ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography FROM stg_place;")
-        load_sql.append(
-            f"INSERT INTO record ({rec_cols}, geom) "
-            "SELECT id, record_type_id, category_id, place_id, faction_id, race_id, rank_id, image_id, "
-            "work_id, name, name_orig, description, danger_level, lat, lon, "
-            "ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography FROM stg_record;")
-        load_sql.append(
-            "INSERT INTO municipality (id, name, osm_id, geom) "
-            "SELECT id, name, osm_id, ST_Multi(ST_GeomFromText(wkt, 4326)) FROM stg_mun;")
-    else:
-        load_sql.append(copy("place", "place", "id,name,lat,lon"))
-        load_sql.append(copy("record", "record", rec_cols))
-        load_sql.append(copy("municipality", "municipality_bbox"))
-        load_sql.append(copy("municipality_edge", "municipality_edge"))
-    load_sql.append(copy("record_equipment", "record_equipment"))
-    load_sql.append("COMMIT;")
-    load_sql.append("VACUUM ANALYZE;")
-
-    t0 = time.perf_counter()
-    r2 = subprocess.run([PSQL, "-d", db, "-w", "-v", "ON_ERROR_STOP=1", "-q"], input="\n".join(load_sql),
-                        capture_output=True, text=True, encoding="utf-8", errors="replace",
-                        timeout=1800)
-    dt = time.perf_counter() - t0
-    shutil.rmtree(tmp, ignore_errors=True)
-    if r2.returncode != 0:
-        print(r2.stderr[-2000:])
-        raise SystemExit("Ошибка загрузки")
-    size = psql(db, "SELECT pg_size_pretty(pg_database_size(current_database()));").stdout.strip()
-    size_bytes = psql(db, "SELECT pg_database_size(current_database());").stdout.strip()
-    cnt = psql(db, "SELECT count(*) FROM record;").stdout.strip()
-    eq = psql(db, "SELECT count(*) FROM record_equipment;").stdout.strip()
-    mun = psql(db, "SELECT count(*) FROM municipality;").stdout.strip()
-    ver = psql(db, "SHOW server_version;").stdout.strip()
-    pgis = psql(db, "SELECT COALESCE((SELECT extversion FROM pg_extension WHERE extname='postgis'), 'none');").stdout.strip()
-    print(f"Загружено: record={cnt}, record_equipment={eq}, municipality={mun}, "
-          f"время={dt:.2f}s, размер БД={size} ({size_bytes} байт), PostgreSQL {ver}, postgis: {pgis}")
-    return {"variant": variant, "records": cnt, "record_equipment": eq, "municipality": mun,
-            "load_seconds": f"{dt:.3f}", "db_size_bytes": size_bytes,
-            "db_size_pretty": size, "postgresql": ver, "postgis": pgis}
+        # Создание схемы также откатывается, если COPY или ограничения завершатся ошибкой.
+        script = ['BEGIN;', (ROOT / 'ddl' / f'{variant}_schema.sql').read_text(encoding='utf-8')]
+        for table, columns in REFERENCE_COLUMNS.items():
+            script.append(copy(table, table + '.csv', columns))
+        script.append(copy('record', 'record.csv', RECORD_COLUMNS))
+        script.append(copy('record_equipment', 'record_equipment.csv', ['record_id', 'equipment_id']))
+        if variant == 'geo':
+            script += ['CREATE TEMP TABLE stage_mun(id smallint,name text,osm_id bigint,wkt text) ON COMMIT DROP;',
+                       copy('stage_mun', 'municipality.csv', ['id', 'name', 'osm_id', 'wkt']),
+                       'INSERT INTO municipality SELECT id,name,osm_id,ST_Multi(ST_GeomFromText(wkt,4326)) FROM stage_mun;']
+        else:
+            script += [copy('municipality', 'municipality.csv', ['id', 'name', 'osm_id', 'lon_min', 'lon_max', 'lat_min', 'lat_max']),
+                       copy('municipality_edge', 'municipality_edge.csv', ['municipality_id', 'polygon_no', 'ring_no', 'seq', 'x1', 'y1', 'x2', 'y2'])]
+        script += ['COMMIT;', 'VACUUM ANALYZE;']
+        start = time.perf_counter()
+        db.run('\n'.join(script))
+        elapsed = time.perf_counter() - start
+        result = info(db, variant)
+        result['load_seconds'] = f'{elapsed:.6f}'
+        result['load_scope'] = 'psql startup, DDL and indexes, COPY, geometry/edge insertion, COMMIT, VACUUM ANALYZE; excludes CSV preparation'
+        return result
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
-
-def write_db_info(db, variant):
-    """Снять сведения о текущей БД (для results/load_<variant>.txt при --skip-load)."""
-    q = lambda sql: psql(db, sql).stdout.strip()
-    def one(sql, default="—"):
-        v = q(sql)
-        return v if v else default
-    size = one("SELECT pg_size_pretty(pg_database_size(current_database()));")
-    info = {
-        "variant": variant,
-        "records": one("SELECT count(*) FROM record;"),
-        "record_equipment": one("SELECT count(*) FROM record_equipment;"),
-        "municipality": one("SELECT count(*) FROM municipality;"),
-        "db_size_bytes": one("SELECT pg_database_size(current_database());"),
-        "db_size_pretty": size,
-        "postgresql": one("SHOW server_version;"),
-        "postgis": one("SELECT COALESCE((SELECT extversion FROM pg_extension WHERE extname='postgis'), 'none');"),
-    }
-    if variant == "nogeo":
-        info["municipality_edge"] = one("SELECT count(*) FROM municipality_edge;")
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    with open(RESULTS / f"load_{variant}.txt", "w", encoding="utf-8") as f:
-        for k, v in info.items():
-            f.write(f"{k}={v}\n")
-    print(f"[load] сведения о БД: PostgreSQL {info['postgresql']}, postgis {info['postgis']}, "
-          f"размер {size}, municipality {info['municipality']}")
-    return info
+def split_query(text):
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() and not line.strip().startswith(('--', '\\')))
+    return '\n'.join(lines[:start]), '\n'.join(lines[start:]).strip()
 
 
-def measure(db, variant, runs=5, warmups=2):
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    PLANS.mkdir(parents=True, exist_ok=True)
-    tmp = make_tmpdir()
-    qdir = QUERIES / variant
-    rows_out = []
-    for qf in sorted(qdir.glob("q*.sql")):
-        qid = qf.stem
-        text = qf.read_text(encoding="utf-8")
-        meta, body = split_meta(text)
-        plan_rel = f"plans/{variant}__{qid}.txt"
-
-        # 1) холодный запуск: отдельный процесс psql, вывод строк — в файл (для подсчёта rows)
-        out_file = pathlib.Path(tmp) / f"{variant}__{qid}.out"
-        if out_file.exists():
-            out_file.unlink()
-        cold_script = "\n".join([
-            meta, f"\\o {pathlib.Path(out_file).as_posix()}",
-            "\\timing on", body, "\\timing off", "\\o", ""])
-        r = psql(db, "", stdin=cold_script, timeout=900)
-        if r.returncode != 0:
-            print(f"{qid} ({variant}): ОШИБКА холодного запуска: {r.stderr[:500]}")
-            continue
-        tms = parse_times(r.stdout)
-        cold_ms = tms[0] if tms else float("nan")
-        if not tms:
-            print(f"  [{qid}] время холодного запуска не распознано; хвост вывода psql: "
-                  f"{r.stdout[-120:]!r} {r.stderr[-200:]!r}")
-        n_rows = count_output_rows(out_file)
-
-        # 2) 2 прогрева (без хронометража) + 5 замеров в одном сеансе
-        parts = [meta, f"\\o {NULL_DEV}"]
-        for _ in range(warmups):
-            parts.append(body)
-        for _ in range(runs):
-            parts += ["\\timing on", body, "\\timing off"]
-        parts += ["\\o", ""]
-        r2 = psql(db, "", stdin="\n".join(parts), timeout=1800)
-        if r2.returncode != 0:
-            print(f"{qid} ({variant}): ОШИБКА замеров: {r2.stderr[:500]}")
-            continue
-        times = parse_times(r2.stdout)
-        if len(times) < runs:
-            print(f"{qid} ({variant}): получено {len(times)} из {runs} замеров. "
-                  f"Хвост stdout psql: {r2.stdout[-200:]!r}; stderr: {r2.stderr[:200]!r}")
-        times = times[:runs]
-
-        # 3) план: EXPLAIN (ANALYZE, BUFFERS) того же оператора
-        plan_script = meta + "\nEXPLAIN (ANALYZE, BUFFERS)\n" + body + "\n"
-        rp = psql(db, "", stdin=plan_script, timeout=900)
-        (PLANS / f"{variant}__{qid}.txt").write_text(rp.stdout + rp.stderr, encoding="utf-8")
-
-        rows_out.append(dict(query_id=qid, variant=variant, run="cold",
-                             time_ms=f"{cold_ms:.3f}", rows=n_rows, plan_file=plan_rel))
-        for i, t in enumerate(times, 1):
-            rows_out.append(dict(query_id=qid, variant=variant, run=str(i),
-                                 time_ms=f"{t:.3f}", rows=n_rows, plan_file=plan_rel))
-        med = statistics.median(times) if times else float("nan")
-        print(f"  {qid}: строк {n_rows}, холодный {cold_ms:.3f} мс, медиана {med:.3f} мс")
-    shutil.rmtree(tmp, ignore_errors=True)
-    return rows_out
+def query_parts(path, prepared):
+    meta, body = split_query(path.read_text(encoding='utf-8'))
+    if prepared:
+        return meta + '\nPREPARE bench AS\n' + body, 'EXECUTE bench;'
+    return meta, body
 
 
-def guess_variant(db, variant):
-    if variant:
-        return variant
-    v = (env_get("PG_VARIANT") or "").strip().lower()
-    if v in ("geo", "nogeo"):
-        return v
-    name = db_name(db).lower()
-    if "nogeo" in name or "no_geo" in name:
-        return "nogeo"
-    if "geo" in name:
-        return "geo"
-    raise SystemExit("Не удалось определить вариант: укажите --variant geo|nogeo "
-                     "или добавьте PG_VARIANT=geo|nogeo в .env")
+def export_plan(db, path, variant, output, prepared):
+    prefix, statement = query_parts(path, prepared)
+    raw = db.run(prefix + '\nEXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\n' + statement)
+    plan = json.loads(raw)
+    relative = f'plans/{variant}__{path.stem}.json'
+    atomic_json(output / relative, plan)
+    return relative
 
 
-def run_order(run):
-    return (0, 0) if run == "cold" else (1, int(run))
+def measure(db, variant, output, runs, warmups, prepared):
+    rows = []
+    tmp = temporary_dir()
+    try:
+        for path in sorted((ROOT / 'queries' / variant).glob('q*.sql')):
+            prefix, statement = query_parts(path, prepared)
+            result_file = tmp / 'rows.csv'
+            # CSV вместо подсчёта строк текста: переводы строк внутри полей допустимы.
+            quoted_output = result_file.as_posix().replace("'", "\\'")
+            script = '\n'.join([prefix, '\\pset format csv', f"\\o '{quoted_output}'",
+                                '\\timing on', statement, '\\timing off', '\\o'])
+            raw = db.run(script)
+            times = [float(v.replace(',', '.')) for v in TIME_RE.findall(raw)]
+            if len(times) != 1:
+                raise RuntimeError(path.name + ': не распознано время первого запуска')
+            with result_file.open(encoding='utf-8', newline='') as f:
+                nrows = sum(1 for _ in csv.reader(f))
+            if not nrows:
+                raise RuntimeError(path.name + ': пустой результат')
+            first = times[0]
+            script = [prefix, '\\o ' + ('NUL' if os.name == 'nt' else '/dev/null')]
+            script += [statement] * warmups
+            for _ in range(runs):
+                script += ['\\timing on', statement, '\\timing off']
+            script.append('\\o')
+            raw = db.run('\n'.join(script))
+            times = [float(v.replace(',', '.')) for v in TIME_RE.findall(raw)]
+            if len(times) != runs:
+                raise RuntimeError(path.name + f': получено {len(times)} измерений вместо {runs}')
+            plan_file = export_plan(db, path, variant, output, prepared)
+            for run, value in [('cold', first)] + [(str(i), t) for i, t in enumerate(times, 1)]:
+                rows.append(dict(query_id=path.stem, variant=variant, run=run,
+                                 time_ms=f'{value:.3f}', rows=nrows, plan_file=plan_file))
+            print(f'  {path.stem}: строк {nrows}, первый {first:.3f} мс, медиана {statistics.median(times):.3f} мс', flush=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return rows
 
 
 def main():
-    global PSQL
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--db", help="postgresql URI; если не задан — берётся PG_URI из .env")
-    ap.add_argument("--variant", choices=["geo", "nogeo"], help="вариант; если не задан — PG_VARIANT из .env или из имени БД")
-    ap.add_argument("--skip-load", action="store_true")
-    ap.add_argument("--runs", type=int, default=5, help="число замеров после прогрева (по умолчанию 5)")
-    ap.add_argument("--warmups", type=int, default=2, help="число прогревов (по умолчанию 2)")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--db', help='PostgreSQL URI; по умолчанию PG_URI из .env')
+    ap.add_argument('--variant', choices=['geo', 'nogeo'], help='по умолчанию PG_VARIANT из .env или имя базы')
+    ap.add_argument('--skip-load', action='store_true')
+    ap.add_argument('--plans-only', action='store_true', help='сохранить JSON-планы без изменения времён измерений и без загрузки')
+    ap.add_argument('--prepared', action='store_true', help='измерять EXECUTE после PREPARE вместо повторного исходного SELECT')
+    ap.add_argument('--runs', type=int, default=5)
+    ap.add_argument('--warmups', type=int, default=2)
+    ap.add_argument('--results-dir', type=Path, default=ROOT / 'results')
     a = ap.parse_args()
-
-    db = a.db or (env_get("PG_URI") or "").strip()
-    if not db:
-        raise SystemExit("Не задана строка подключения: укажите --db или добавьте в .env\n"
-                         "  PG_URI=postgresql://postgres@localhost:5432/geo_db")
-    variant = guess_variant(db, a.variant)
-
-    pwd = env_get("PG_PASSWORD")
-    if pwd and not os.environ.get("PGPASSWORD"):
-        os.environ["PGPASSWORD"] = pwd
-    elif not pwd and "PGPASSWORD" not in os.environ and dotenv_has_key("PG_PASSWORD"):
-        os.environ["PGPASSWORD"] = ""
-    # psql на Windows берёт кодировку консоли (cp1251), а SQL и CSV в UTF-8
-    if not os.environ.get("PGCLIENTENCODING"):
-        os.environ["PGCLIENTENCODING"] = "UTF8"
-
-    PSQL = find_psql()
-    print(f"[load] psql: {PSQL}")
-    print(f"[load] БД: {db}  (вариант {variant})")
-
-    try:
-        chk = subprocess.run([PSQL, "-d", db, "-w", "-At", "-q", "-c",
-                              "SELECT current_database() || ' | ' || current_setting('server_version') || ' | ' || current_setting('server_encoding');"],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace",
-                             timeout=60)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(
-            "psql не ответил за 60 с при проверке подключения.\n"
-            "Скорее всего psql ждёт пароль: проверьте PG_PASSWORD в .env "
-            "(строка должна быть даже пустой: PG_PASSWORD=) и что PostgreSQL запущен в OpenServer.")
-    if chk.returncode != 0:
-        raise SystemExit(
-            "Не удалось подключиться к базе:\n  " + (chk.stderr or chk.stdout).strip()[:800] + "\n"
-            "Проверьте в .env: PG_URI (например postgresql://postgres@127.0.0.1:5432/geo_db),\n"
-            "PG_PASSWORD (пусто, если пароль пустой — строка PG_PASSWORD= без значения),\n"
-            "PSQL_PATH (путь к psql.exe OpenServer, если psql не в PATH).\n"
-            "Сервер PostgreSQL должен быть запущен из панели OpenServer.")
-    print(f"[load] подключение OK: {chk.stdout.strip()}")
-
-    if not a.skip_load:
-        res = load(db, variant)
-        if res is not None:
-            RESULTS.mkdir(parents=True, exist_ok=True)
-            with open(RESULTS / f"load_{variant}.txt", "w", encoding="utf-8") as f:
-                for k, v in res.items():
-                    f.write(f"{k}={v}\n")
+    env = dotenv()
+    uri = a.db or os.environ.get('PG_URI') or env.get('PG_URI')
+    if not uri:
+        raise SystemExit('Укажите --db или PG_URI в .env')
+    name = uri.split('?', 1)[0].rstrip('/').rsplit('/', 1)[-1]
+    variant = a.variant or os.environ.get('PG_VARIANT') or env.get('PG_VARIANT')
+    if not variant:
+        variant = 'nogeo' if 'nogeo' in name.lower() else ('geo' if 'geo' in name.lower() else None)
+    if variant not in ('geo', 'nogeo'):
+        raise SystemExit('Укажите --variant geo или --variant nogeo')
+    if a.runs < 1 or a.warmups < 0:
+        raise SystemExit('Некорректное число повторов')
+    output = a.results_dir
+    output.mkdir(parents=True, exist_ok=True)
+    (output / 'plans').mkdir(exist_ok=True)
+    executable = find_psql(env)
+    db = Database(executable, uri, env)
+    print('[load] psql:', executable)
+    print('[load] подключение:', db.scalar("SELECT current_database() || ' | ' || current_setting('server_version') || ' | ' || current_setting('server_encoding');"))
+    if not a.skip_load and not a.plans_only:
+        loaded = load(db, variant)
+        if loaded is not None:
+            # Новый журнал только для фактической первоначальной загрузки.
+            (output / f'load_{variant}.txt').write_text(''.join(f'{k}={v}\n' for k, v in loaded.items()), encoding='utf-8')
+    if db.scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='record' AND column_name='record_type_id';") != '0':
+        raise SystemExit('База имеет старую структуру с record.record_type_id; этот загрузчик не выполняет миграции')
+    atomic_json(output / f'current_{variant}.json', info(db, variant))
+    raw = db.run("SELECT json_agg(s ORDER BY name) FROM (SELECT name,setting,unit,source FROM pg_settings) s;")
+    atomic_json(output / f'settings_{variant}.json', json.loads(raw))
+    query_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT / 'queries' / variant).glob('q*.sql'))}
+    if a.plans_only:
+        for path in sorted((ROOT / 'queries' / variant).glob('q*.sql')):
+            print(export_plan(db, path, variant, output, a.prepared))
+        atomic_json(output / f'plans_meta_{variant}.json', dict(prepared=a.prepared, query_sha256=query_hashes))
+        print('JSON-планы сохранены; measurements.csv и журналы загрузки не изменены')
+        return
+    rows = measure(db, variant, output, a.runs, a.warmups, a.prepared)
+    path = output / 'measurements.csv'
+    previous = read_csv(path) if path.exists() else []
+    if previous and set(previous[0]) != set(HEADER):
+        raise RuntimeError('Неизвестный формат существующего measurements.csv; файл не перезаписан')
+    previous = [r for r in previous if r['variant'] != variant]
+    all_rows = previous + rows
+    all_rows.sort(key=lambda r: (r['variant'], r['query_id'], 0 if r['run'] == 'cold' else int(r['run'])))
+    temporary = output / 'measurements.csv.tmp'
+    write_csv(temporary, all_rows, HEADER)
+    temporary.replace(path)
+    metadata = dict(prepared=a.prepared, method='psql timing', runs=a.runs, warmups=a.warmups,
+                    cache_reset=False, query_sha256=query_hashes, database=name)
+    atomic_json(output / f'measurements_meta_{variant}.json', metadata)
+    other = output / f'measurements_meta_{"nogeo" if variant == "geo" else "geo"}.json'
+    if previous:
+        if not other.exists():
+            print('ВНИМАНИЕ: у второго варианта нет метаданных серии; перед сравнением выполните его тем же способом.')
         else:
-            # база уже залита — загрузка пропущена, но сведения о БД всё равно фиксируем
-            write_db_info(db, variant)
-    else:
-        # загрузка пропущена — сведения о БД (версия, размер) всё равно снимаем,
-        # чтобы report.pdf показывал вашу СУБД, а не данные прежнего прогона
-        write_db_info(db, variant)
-
-    rows = measure(db, variant, runs=a.runs, warmups=a.warmups)
-    out = RESULTS / "measurements.csv"
-    old = []
-    if out.exists():
-        with open(out, encoding="utf-8-sig", newline="") as f:
-            rd = csv.DictReader(f)
-            if rd.fieldnames == MEASURE_HEADER:
-                old = [x for x in rd if x.get("variant") != variant]
-    allrows = old + rows
-    allrows.sort(key=lambda r: (r["variant"], r["query_id"], run_order(r["run"])))
-    with open(out, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=MEASURE_HEADER)
-        w.writeheader()
-        w.writerows(allrows)
-    print(f"OK: {out} — {len(rows)} строк {variant} (всего {len(allrows)})")
+            m = json.loads(other.read_text(encoding='utf-8'))
+            if any(m.get(k) != metadata[k] for k in ('prepared', 'method', 'runs', 'warmups')):
+                print('ВНИМАНИЕ: методика измерений двух вариантов различается; серии нельзя объединять без пояснения.')
+    print(f'OK: {path} — {len(rows)} строк {variant} (всего {len(all_rows)})')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

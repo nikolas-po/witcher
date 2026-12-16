@@ -1,7 +1,5 @@
--- Q03. Записи в прямоугольнике (bbox) вокруг Ухты.
--- Вариант nogeo (без PostGIS): обычные сравнения BETWEEN по lat и lon;
--- работает составной B-tree-индекс idx_record_lat_lon (Bitmap Index Scan).
--- Параметры: b_lon_min, b_lon_max, b_lat_min, b_lat_max — границы прямоугольника.
+-- q03_bbox: Записи в прямоугольнике карты.
+-- Ожидаемая размерность: 0…50000; в измерениях результат непустой.
 \if :{?b_lon_min}
 \else
 \set b_lon_min 53.55

@@ -1,11 +1,9 @@
--- Q12. Комбинированный запрос: монстры с danger_level >= 4 в радиусе 120 км
--- от Печоры; топ-15 по расстоянию.
--- Вариант nogeo (без PostGIS): JOIN'ы — тип «монстр» и фракция, индекс
--- idx_record_danger_level — порог опасности, префильтр прямоугольником
--- (dlat/dlon из радиуса и широты центра) и точная проверка гаверсинусом
--- <= радиуса (раньше проверки не было — прямоугольник ±1.1°/±2.3° шире круга).
--- Параметры: center — НП, radius_m — радиус, rtype — тип, danger_min — порог
--- опасности, top — сколько строк вернуть.
+-- q12_combined: Радиус, фракция, тип, опасность, сортировка по расстоянию и LIMIT.
+-- Ожидаемая размерность: не более top.
+\if :{?faction}
+\else
+\set faction 'Нежить'
+\endif
 \if :{?center}
 \else
 \set center 'Печора'
@@ -45,8 +43,9 @@ SELECT r.id,
            cos(radians(b.plat)) * cos(radians(r.lat)) *
            power(sin(radians(r.lon - b.plon) / 2), 2))))::numeric / 1000.0, 3) AS distance_km
 FROM record r
-JOIN record_type rt ON rt.id = r.record_type_id AND rt.name = :'rtype'
-JOIN faction f ON f.id = r.faction_id
+JOIN category cat ON cat.id = r.category_id
+JOIN record_type rt ON rt.id = cat.record_type_id AND rt.name = :'rtype'
+JOIN faction f ON f.id = r.faction_id AND f.name = :'faction'
 CROSS JOIN box b
 WHERE r.danger_level >= :danger_min
   AND r.lat BETWEEN b.plat - b.dlat AND b.plat + b.dlat
