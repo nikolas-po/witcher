@@ -1,0 +1,25 @@
+Limit  (cost=1371.34..1371.37 rows=10 width=23) (actual time=39.831..39.835 rows=10 loops=1)
+  Buffers: shared hit=61
+  ->  Sort  (cost=1371.34..1371.41 rows=26 width=23) (actual time=39.823..39.827 rows=10 loops=1)
+        Sort Key: (count(*)) DESC, p.name
+        Sort Method: top-N heapsort  Memory: 26kB
+        Buffers: shared hit=61
+        ->  HashAggregate  (cost=1370.52..1370.78 rows=26 width=23) (actual time=39.712..39.722 rows=26 loops=1)
+              Group Key: p.name
+              Batches: 1  Memory Usage: 24kB
+              Buffers: shared hit=55
+              ->  Hash Join  (cost=1.88..1120.52 rows=50000 width=15) (actual time=0.216..22.354 rows=50000 loops=1)
+                    Hash Cond: (r.place_id = p.id)
+                    Buffers: shared hit=55
+                    ->  Index Only Scan using idx_record_place_id on record r  (cost=0.29..966.29 rows=50000 width=2) (actual time=0.144..8.588 rows=50000 loops=1)
+                          Heap Fetches: 0
+                          Buffers: shared hit=54
+                    ->  Hash  (cost=1.26..1.26 rows=26 width=17) (actual time=0.043..0.043 rows=26 loops=1)
+                          Buckets: 1024  Batches: 1  Memory Usage: 10kB
+                          Buffers: shared hit=1
+                          ->  Seq Scan on place p  (cost=0.00..1.26 rows=26 width=17) (actual time=0.017..0.023 rows=26 loops=1)
+                                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=470
+Planning Time: 19.480 ms
+Execution Time: 39.974 ms

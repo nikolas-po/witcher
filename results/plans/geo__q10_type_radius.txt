@@ -1,0 +1,30 @@
+Sort  (cost=106.77..106.79 rows=5 width=23) (actual time=25.882..25.886 rows=5 loops=1)
+  Sort Key: (count(*)) DESC, rt.name
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=1992
+  ->  HashAggregate  (cost=106.67..106.72 rows=5 width=23) (actual time=25.819..25.824 rows=5 loops=1)
+        Group Key: rt.name
+        Batches: 1  Memory Usage: 24kB
+        Buffers: shared hit=1986
+        ->  Hash Join  (cost=1.52..97.94 rows=1745 width=15) (actual time=13.241..24.971 rows=1923 loops=1)
+              Hash Cond: (r.record_type_id = rt.id)
+              Buffers: shared hit=1986
+              ->  Nested Loop  (cost=0.40..88.37 rows=1745 width=2) (actual time=13.139..24.126 rows=1923 loops=1)
+                    Buffers: shared hit=1985
+                    ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.031..0.038 rows=1 loops=1)
+                          Filter: ((name)::text = 'Воркута'::text)
+                          Rows Removed by Filter: 25
+                          Buffers: shared hit=1
+                    ->  Index Scan using sp_record_geom on record r  (cost=0.40..86.99 rows=5 width=34) (actual time=13.039..23.759 rows=1923 loops=1)
+                          Index Cond: (geom && _st_expand(place.geom, '150000'::double precision))
+                          Filter: st_dwithin(geom, place.geom, '150000'::double precision, false)
+                          Buffers: shared hit=1984
+              ->  Hash  (cost=1.05..1.05 rows=5 width=17) (actual time=0.066..0.067 rows=5 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                    Buffers: shared hit=1
+                    ->  Seq Scan on record_type rt  (cost=0.00..1.05 rows=5 width=17) (actual time=0.051..0.055 rows=5 loops=1)
+                          Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=630
+Planning Time: 36.919 ms
+Execution Time: 26.718 ms

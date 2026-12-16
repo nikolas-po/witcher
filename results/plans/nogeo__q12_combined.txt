@@ -1,0 +1,42 @@
+Limit  (cost=1125.03..1125.06 rows=15 width=99) (actual time=18.849..18.856 rows=15 loops=1)
+  Buffers: shared hit=2461
+  ->  Sort  (cost=1125.03..1125.07 rows=17 width=99) (actual time=18.843..18.848 rows=15 loops=1)
+        Sort Key: (round(((('12742017.5428'::double precision * asin(sqrt((power(sin((radians((r.lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(r.lat))) * power(sin((radians((r.lon - place.lon)) / '2'::double precision)), '2'::double precision)))))))::numeric / 1000.0), 3)), r.id
+        Sort Method: top-N heapsort  Memory: 28kB
+        Buffers: shared hit=2461
+        ->  Nested Loop  (cost=435.66..1124.68 rows=17 width=99) (actual time=3.591..18.272 rows=611 loops=1)
+              Buffers: shared hit=2455
+              ->  Nested Loop  (cost=435.52..1121.03 rows=17 width=82) (actual time=3.530..14.606 rows=611 loops=1)
+                    Join Filter: (r.record_type_id = rt.id)
+                    Rows Removed by Join Filter: 1715
+                    Buffers: shared hit=1233
+                    ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.022..0.024 rows=1 loops=1)
+                          Filter: ((name)::text = 'монстр'::text)
+                          Rows Removed by Filter: 4
+                          Buffers: shared hit=1
+                    ->  Nested Loop  (cost=435.52..1118.90 rows=85 width=84) (actual time=3.435..14.253 rows=2326 loops=1)
+                          Buffers: shared hit=1232
+                          ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.016..0.022 rows=1 loops=1)
+                                Filter: ((name)::text = 'Печора'::text)
+                                Rows Removed by Filter: 25
+                                Buffers: shared hit=1
+                          ->  Bitmap Heap Scan on record r  (cost=435.52..1116.73 rows=85 width=68) (actual time=3.411..13.738 rows=2326 loops=1)
+                                Recheck Cond: ((lat >= (place.lat - '1.0802636257553102'::double precision)) AND (lat <= (place.lat + '1.0802636257553102'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.018834208057854147'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.018834208057854147'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (danger_level >= 4))
+                                Filter: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(lat))) * power(sin((radians((lon - place.lon)) / '2'::double precision)), '2'::double precision)))))) <= '120000'::double precision)
+                                Heap Blocks: exact=1157
+                                Buffers: shared hit=1231
+                                ->  BitmapAnd  (cost=435.52..435.52 rows=254 width=0) (actual time=3.184..3.185 rows=0 loops=1)
+                                      Buffers: shared hit=74
+                                      ->  Bitmap Index Scan on idx_record_lat_lon  (cost=0.00..203.67 rows=617 width=0) (actual time=1.827..1.827 rows=5770 loops=1)
+                                            Index Cond: ((lat >= (place.lat - '1.0802636257553102'::double precision)) AND (lat <= (place.lat + '1.0802636257553102'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.018834208057854147'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.018834208057854147'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))))
+                                            Buffers: shared hit=53
+                                      ->  Bitmap Index Scan on idx_record_danger_level  (cost=0.00..226.44 rows=20553 width=0) (actual time=1.270..1.270 rows=20525 loops=1)
+                                            Index Cond: (danger_level >= 4)
+                                            Buffers: shared hit=21
+              ->  Index Scan using faction_pkey on faction f  (cost=0.14..0.16 rows=1 width=21) (actual time=0.001..0.001 rows=1 loops=611)
+                    Index Cond: (id = r.faction_id)
+                    Buffers: shared hit=1222
+Planning:
+  Buffers: shared hit=607
+Planning Time: 29.080 ms
+Execution Time: 19.171 ms

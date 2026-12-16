@@ -1,0 +1,27 @@
+Sort  (cost=363.13..363.20 rows=26 width=92) (actual time=24.069..24.074 rows=26 loops=1)
+  Sort Key: p.name
+  Sort Method: quicksort  Memory: 28kB
+  Buffers: shared hit=441
+  ->  Nested Loop  (cost=0.70..362.52 rows=26 width=92) (actual time=14.065..23.974 rows=26 loops=1)
+        Buffers: shared hit=438
+        ->  Nested Loop  (cost=0.28..345.21 rows=26 width=34) (actual time=13.980..23.396 rows=26 loops=1)
+              Buffers: shared hit=334
+              ->  Seq Scan on place p  (cost=0.00..1.26 rows=26 width=47) (actual time=0.021..0.031 rows=26 loops=1)
+                    Buffers: shared hit=1
+              ->  Limit  (cost=0.28..13.21 rows=1 width=543) (actual time=0.897..0.897 rows=1 loops=26)
+                    Buffers: shared hit=333
+                    ->  Index Scan using sp_record_geom on record x  (cost=0.28..646563.28 rows=50000 width=543) (actual time=0.893..0.893 rows=1 loops=26)
+                          Order By: (geom <-> p.geom)
+                          Buffers: shared hit=333
+        ->  Memoize  (cost=0.42..8.44 rows=1 width=45) (actual time=0.015..0.015 rows=1 loops=26)
+              Cache Key: x.id
+              Cache Mode: logical
+              Hits: 0  Misses: 26  Evictions: 0  Overflows: 0  Memory Usage: 4kB
+              Buffers: shared hit=104
+              ->  Index Scan using record_pkey on record r  (cost=0.41..8.43 rows=1 width=45) (actual time=0.012..0.012 rows=1 loops=26)
+                    Index Cond: ((id)::text = (x.id)::text)
+                    Buffers: shared hit=104
+Planning:
+  Buffers: shared hit=590
+Planning Time: 21.164 ms
+Execution Time: 33.708 ms

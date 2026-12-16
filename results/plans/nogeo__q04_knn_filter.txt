@@ -1,0 +1,33 @@
+Limit  (cost=1572.73..1573.81 rows=10 width=107) (actual time=23.394..23.421 rows=10 loops=1)
+  Buffers: shared hit=1434
+  ->  Result  (cost=1572.73..1605.31 rows=303 width=107) (actual time=23.388..23.413 rows=10 loops=1)
+        Buffers: shared hit=1434
+        ->  Sort  (cost=1572.73..1573.49 rows=303 width=91) (actual time=23.336..23.339 rows=10 loops=1)
+              Sort Key: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((r.lat - '61.6688'::double precision)) / '2'::double precision)), '2'::double precision) + (('0.4745675962723065'::double precision * cos(radians(r.lat))) * power(sin((radians((r.lon - '50.8364'::double precision)) / '2'::double precision)), '2'::double precision))))))), r.id
+              Sort Method: top-N heapsort  Memory: 27kB
+              Buffers: shared hit=1434
+              ->  Nested Loop  (cost=20.03..1566.19 rows=303 width=91) (actual time=1.107..21.692 rows=3290 loops=1)
+                    Join Filter: (r.record_type_id = rt.id)
+                    Rows Removed by Join Filter: 8933
+                    Buffers: shared hit=1428
+                    ->  Seq Scan on record_type rt  (cost=0.00..1.06 rows=1 width=2) (actual time=0.021..0.023 rows=1 loops=1)
+                          Filter: ((name)::text = 'монстр'::text)
+                          Rows Removed by Filter: 4
+                          Buffers: shared hit=1
+                    ->  Nested Loop  (cost=20.03..1532.55 rows=1515 width=85) (actual time=1.067..17.009 rows=12223 loops=1)
+                          Buffers: shared hit=1427
+                          ->  Seq Scan on faction f  (cost=0.00..1.41 rows=1 width=21) (actual time=0.014..0.021 rows=1 loops=1)
+                                Filter: ((name)::text = 'Нежить'::text)
+                                Rows Removed by Filter: 32
+                                Buffers: shared hit=1
+                          ->  Bitmap Heap Scan on record r  (cost=20.03..1515.99 rows=1515 width=68) (actual time=1.044..12.506 rows=12223 loops=1)
+                                Recheck Cond: (faction_id = f.id)
+                                Heap Blocks: exact=1415
+                                Buffers: shared hit=1426
+                                ->  Bitmap Index Scan on idx_record_faction_id  (cost=0.00..19.65 rows=1515 width=0) (actual time=0.784..0.784 rows=12223 loops=1)
+                                      Index Cond: (faction_id = f.id)
+                                      Buffers: shared hit=11
+Planning:
+  Buffers: shared hit=461
+Planning Time: 22.088 ms
+Execution Time: 23.692 ms

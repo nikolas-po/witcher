@@ -1,0 +1,26 @@
+Nested Loop  (cost=4667.56..121372.43 rows=26 width=93) (actual time=51.612..1193.048 rows=26 loops=1)
+  Buffers: shared hit=36951
+  ->  Nested Loop  (cost=4667.14..121355.11 rows=26 width=34) (actual time=51.543..1191.954 rows=26 loops=1)
+        Buffers: shared hit=36847
+        ->  Index Scan using uniq_place_name on place p  (cost=0.14..12.53 rows=26 width=31) (actual time=0.018..0.043 rows=26 loops=1)
+              Buffers: shared hit=2
+        ->  Limit  (cost=4667.00..4667.00 rows=1 width=535) (actual time=45.840..45.840 rows=1 loops=26)
+              Buffers: shared hit=36845
+              ->  Sort  (cost=4667.00..4792.00 rows=50000 width=535) (actual time=45.835..45.835 rows=1 loops=26)
+                    Sort Key: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((x.lat - p.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(p.lat)) * cos(radians(x.lat))) * power(sin((radians((x.lon - p.lon)) / '2'::double precision)), '2'::double precision)))))))
+                    Sort Method: top-N heapsort  Memory: 25kB
+                    Buffers: shared hit=36845
+                    ->  Seq Scan on record x  (cost=0.00..4417.00 rows=50000 width=535) (actual time=0.004..37.816 rows=50000 loops=26)
+                          Buffers: shared hit=36842
+  ->  Memoize  (cost=0.42..8.44 rows=1 width=46) (actual time=0.027..0.027 rows=1 loops=26)
+        Cache Key: x.id
+        Cache Mode: logical
+        Hits: 0  Misses: 26  Evictions: 0  Overflows: 0  Memory Usage: 4kB
+        Buffers: shared hit=104
+        ->  Index Scan using record_pkey on record r  (cost=0.41..8.43 rows=1 width=46) (actual time=0.021..0.021 rows=1 loops=26)
+              Index Cond: ((id)::text = (x.id)::text)
+              Buffers: shared hit=104
+Planning:
+  Buffers: shared hit=446
+Planning Time: 14.475 ms
+Execution Time: 1193.218 ms

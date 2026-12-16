@@ -1,48 +1,14 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Генератор 50 000 записей с валидацией координат и внешних ключей.
-Тексты (название, описание) новых записей создаются через GigaChat;
-без GigaChat генерация не выполняется и файлы не пишутся.
-
-Возможности:
-  * исходные 260 записей (WITCH-001…WITCH-260) сохраняются как есть;
-  * новые WITCH-261…WITCH-50000: справочники, координаты (центр НП + шум
-    σ∈[0.03,0.08]°, границы Республики Коми), danger 1..5;
-  * тексты (название, описание) новых записей — через GigaChat API (Sber):
-    ключ GIGACHAT_AUTH_KEY (Authorization key = base64 от client_id:client_secret
-    из developers.sber.ru) берётся из .env в корне проекта или из окружения;
-    OAuth: Authorization: Basic <ключ> → access_token, чат — Authorization: Bearer.
-    Этот шаг обязателен: без текстов GigaChat записи не пишутся (код выхода 1).
-    Запросы идут параллельно (GIGACHAT_WORKERS, по умолчанию 4 потока) батчами
-    по GIGACHAT_BATCH (по умолчанию 20 записей); ответы кэшируются в
-    data/gigachat_cache.json, поэтому повторный запуск с тем же seed запросы не
-    тратит. Если модель не вернула текст хотя бы для одной записи, запуск
-    завершается ошибкой (код 1) и файлы не пишутся; в конце печатается объём
-    текстов, полученных через GigaChat;
-  * ВАЛИДАЦИЯ перед записью:
-      - координаты в границах (lat 59.5767..67.5212, lon 47.9267..64.0467);
-      - FK: record_type_id ∈ record_type, category_id ∈ category и
-        category.record_type_id == record.record_type_id (составной FK),
-        place_id, faction_id, race_id (NULL или ∈ race), rank_id (NULL или
-        ∈ rank), image_id, work_id; equipment_id ∈ equipment;
-      - уникальность ID записей; ≥100 записей на НП; нет пустых list-полей.
-
-Запуск:
-  pip install -r generator/requirements.txt
-  cp .env.example .env      # вписать ключ GIGACHAT_AUTH_KEY
-  python3 generator/generate_gigachat.py               # 50 000 записей, тексты через GigaChat
-  python3 generator/generate_gigachat.py --no-write    # только проверка, файлы не писать
-"""
+"""Генератор 50 000 записей «Ведьмак × Республика Коми»; тексты — через GigaChat API (описание и параметры — в README.md)."""
 import argparse
 import csv
 import json
-import math
-import os
 import pathlib
 import random
 import sys
 import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
@@ -53,254 +19,27 @@ TOTAL = 50000
 BOUNDS = dict(lat_min=59.5767, lat_max=67.5212, lon_min=47.9267, lon_max=64.0467)
 
 
-
-def load_dotenv(path=None):
-    """Простой парсер .env (KEY=VALUE, комментарии #), без внешних зависимостей."""
-    path = pathlib.Path(path) if path else (ROOT / ".env")
-    if not path.exists():
-        return {}
-    out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        v = v.strip().strip('"').strip("'")
-        out[k.strip()] = v
-    return out
-
-
-def env_get(name):
-    """Значение из окружения или из .env (файл имеет приоритет только если переменной нет)."""
-    v = os.environ.get(name)
-    if v:
-        return v
-    return load_dotenv().get(name)
-
-
-# Клиент GigaChat API (Sber): тексты записей.
-class GigaChatError(RuntimeError):
-    pass
-
-
-class GigaChatFatalError(GigaChatError):
-    """Ошибка, которую бессмысленно повторять: неверный ключ, нет доступа, нет средств."""
-
-
-class GigaChatRateLimit(GigaChatError):
-    """429 Too Many Requests: превышен лимит одновременных потоков (Sber) — надо подождать."""
-
-    def __init__(self, message, retry_after=None):
-        super().__init__(message)
-        self.retry_after = retry_after
-
-
-class GigaChat:
-    """Клиент GigaChat API (developers.sber.ru / api.giga.chat).
-
-    Ключ — Authorization key: одна base64-строка «client_id:client_secret»
-    (переменная GIGACHAT_AUTH_KEY в .env в корне проекта или в окружении).
-    OAuth: «Authorization: Basic <ключ>» → access_token на 30 минут;
-    сам чат — «Authorization: Bearer <токен>». С ноября 2026 целевой адрес —
-    https://api.giga.chat/v1/chat/completions, старый адрес Sber —
-    запасной (работает до 24.12.2026). Сертификат Минцифры → verify=False.
-    """
-
-    OAUTH_URL = os.environ.get("GIGACHAT_OAUTH_URL",
-                               "https://ngw.devices.sberbank.ru:9443/api/v2/oauth")
-    CHAT_URLS = [
-        os.environ.get("GIGACHAT_CHAT_URL") or "https://api.giga.chat/v1/chat/completions",
-        os.environ.get("GIGACHAT_CHAT_URL_OLD") or "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
-    ]
-    MODEL = "GigaChat"
-
-    def __init__(self):
-        self.key = self._clean_key(env_get("GIGACHAT_AUTH_KEY")
-                                   or env_get("GIGACHAT_API_KEY") or "")
-        self._requests = None
-        self._token = None
-        self._token_lock = None
-        self.chat_url = None
-        if self.key:
-            try:
-                import requests
-                from urllib3.exceptions import InsecureRequestWarning
-                requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
-                self._requests = requests
-            except ImportError:
-                print("[GigaChat] нет пакета requests — установите: pip install -r generator/requirements.txt", file=sys.stderr)
-
-    @staticmethod
-    def _clean_key(value):
-        """Снять кавычки, пробелы, BOM и префикс «Basic » вокруг ключа."""
-        key = (value or "").lstrip("\ufeff").strip().strip('"').strip("'").strip()
-        if key.lower().startswith("basic "):
-            key = key[6:].strip()
-        return key
-
-    @staticmethod
-    def _b64decode(text):
-        """Декодировать base64 (обычный или URL-safe, с паддингом или без). None — не вышло."""
-        import base64
-        t = text.replace("-", "+").replace("_", "/").strip()
-        t += "=" * (-len(t) % 4)
+# Windows-консоль (cp1251) не печатает часть символов — не падаем на этом
+def _safe_console():
+    for stream in (sys.stdout, sys.stderr):
         try:
-            return base64.b64decode(t, validate=True).decode("ascii")
+            stream.reconfigure(errors="replace")
         except Exception:
-            return None
-
-    def model_name(self):
-        return (env_get("GIGACHAT_MODEL") or self.MODEL).strip()
-
-    @property
-    def available(self):
-        return bool(self.key and self._requests)
-
-    def key_problem(self):
-        """Мягкая проверка ключа без обращения к сети. None — можно пробовать."""
-        if not self.key:
-            return "ключ не задан"
-        try:
-            self.key.encode("ascii")
-        except UnicodeEncodeError:
-            return ("в ключе не-ASCII символы — в .env осталась заготовка "
-                    "«вставьте_ключ_сюда»; впишите ключ из личного кабинета")
-        return None
-
-    def _sber_auth(self):
-        import threading
-        import uuid
-        if self._token_lock is None:
-            self._token_lock = threading.Lock()
-        with self._token_lock:
-            if self._token:
-                return self._token
-            return self._sber_auth_locked(uuid)
-
-    def _sber_auth_locked(self, uuid):
-        key = self.key
-        if len(key) % 4 == 1 and self._b64decode(key) is None and self._b64decode(key[:-1]):
-            print("[GigaChat] в конце ключа был лишний символ — отбросил его", file=sys.stderr)
-            key = key[:-1]
-            self.key = key
-        r = self._requests.post(
-            self.OAUTH_URL,
-            headers={"Authorization": f"Basic {key}", "RqUID": str(uuid.uuid4()),
-                     "Content-Type": "application/x-www-form-urlencoded",
-                     "Accept": "application/json"},
-            data={"scope": "GIGACHAT_API_PERS"}, verify=False, timeout=30)
-        if r.status_code != 200:
-            raise GigaChatFatalError(
-                f"OAuth Sber {r.status_code}: {(r.text or '').strip()[:200]} "
-                "— ключ не подошёл (нужен Authorization key = base64 от "
-                "client_id:client_secret из developers.sber.ru)")
-        self._token = r.json()["access_token"]
-        return self._token
-
-    def chat(self, prompt, max_tokens=700, temperature=0.8):
-        if not self._token:
-            self._sber_auth()
-        urls = [self.chat_url] if self.chat_url else self.CHAT_URLS
-        last = None
-        for url in urls:
-            r = self._requests.post(
-                url,
-                headers={"Authorization": f"Bearer {self._token}",
-                         "Content-Type": "application/json"},
-                json={"model": self.model_name(),
-                      "messages": [{"role": "user", "content": prompt}],
-                      "max_tokens": max_tokens, "temperature": temperature},
-                verify=False, timeout=90)
-            if r.status_code == 401:
-                self._token = None
-                return self._sber_chat_retry(prompt, max_tokens, temperature)
-            if r.status_code == 402:
-                raise GigaChatFatalError(
-                    "Sber chat 402 Payment Required — пакет токенов GigaChat исчерпан или "
-                    f"тариф не покрывает запросы: {(r.text or '').strip()[:200]}")
-            if r.status_code == 429:
-                raise self._rate_limit(r)
-            if r.status_code == 200:
-                self.chat_url = url
-                return r.json()["choices"][0]["message"]["content"].strip()
-            last = r
-        raise GigaChatError(f"Sber chat {last.status_code}: {(last.text or '').strip()[:200]}")
-
-    @staticmethod
-    def _rate_limit(r):
-        """429 Sber: слишком много одновременных потоков; Retry-After, если сервер его дал."""
-        ra = None
-        try:
-            hdr = (getattr(r, "headers", None) or {}).get("Retry-After")
-            if hdr is not None:
-                ra = float(str(hdr).strip())
-        except Exception:                                             # noqa: BLE001
-            ra = None
-        return GigaChatRateLimit(
-            f"Sber chat 429 Too Many Requests — превышен лимит одновременных потоков "
-            f"(у физлиц GIGACHAT_API_PERS — 1 поток, у юрлиц — 10): "
-            f"{(r.text or '').strip()[:120]}", retry_after=ra)
-
-    def _sber_chat_retry(self, prompt, max_tokens, temperature):
-        """Повтор после 401: токен истёк — берём новый; второй 401 подряд уже фатален."""
-        self._sber_auth()
-        r = self._requests.post(
-            self.chat_url or self.CHAT_URLS[0],
-            headers={"Authorization": f"Bearer {self._token}",
-                     "Content-Type": "application/json"},
-            json={"model": self.model_name(),
-                  "messages": [{"role": "user", "content": prompt}],
-                  "max_tokens": max_tokens, "temperature": temperature},
-            verify=False, timeout=90)
-        if r.status_code == 401:
-            raise GigaChatFatalError("Sber chat 401 Unauthorized — токен не принимается")
-        if r.status_code == 402:
-            raise GigaChatFatalError(
-                "Sber chat 402 Payment Required — пакет токенов GigaChat исчерпан или "
-                f"тариф не покрывает запросы: {(r.text or '').strip()[:200]}")
-        if r.status_code == 429:
-            raise self._rate_limit(r)
-        if r.status_code != 200:
-            raise GigaChatError(f"Sber chat {r.status_code}: {(r.text or '').strip()[:200]}")
-        return r.json()["choices"][0]["message"]["content"].strip()
-
-    def batch(self, items):
-        """items: список (type, category, place) → список (name, description).
-
-        Длина результата всегда равна длине items: для строк, которые модель
-        не вернула или вернула не в формате, стоит None. Разбор идёт по номеру
-        строки, поэтому перестановка строк в ответе не ломает соответствие.
-        """
-        lines = "\n".join(f"{i+1}. тип={t}; категория={c}; НП={p}" for i, (t, c, p) in enumerate(items))
-        prompt = (
-            "Ты пишешь записи фэнтези-каталога «Ведьмак × Республика Коми».\n"
-            "Для каждой строки придумай название (2–4 слова) и описание (до 18 слов).\n"
-            "Ответ строго в формате: номер|название|описание — по одной строке на запись, без нумерации иначе.\n\n"
-            + lines)
-        text = self.chat(prompt, max_tokens=200 + 60 * len(items))
-        out = [None] * len(items)
-        for ln in text.splitlines():
-            ln = ln.strip()
-            if not ln or "|" not in ln:
-                continue
-            parts = [x.strip() for x in ln.split("|")]
-            if len(parts) < 3:
-                continue
-            num = parts[0].strip().rstrip(".)").strip()
-            if num.isdigit():
-                idx = int(num) - 1
-                if 0 <= idx < len(out) and out[idx] is None:
-                    out[idx] = (parts[1], parts[2])
-        return out
+            pass
 
 
-# Справочники: data/reference.csv, при отсутствии файла он собирается сам.
+# общие с клиентом GigaChat: .env, переменные окружения, исключения, HTTP
+from gigaChat_client import GigaChat, GigaChatFatalError, GigaChatRateLimit, env_get
+
+
 def load_reference():
-    """Читает data/reference.csv; если файла нет — строит его generate_reference.py."""
     ref_csv = DATA / "reference.csv"
     if not ref_csv.exists():
+        script = ROOT / "generator" / "generate_reference.py"
+        if not script.exists():
+            raise SystemExit(f"Нет файла {ref_csv} — положите его рядом с records.csv")
         import subprocess
-        subprocess.run([sys.executable, str(ROOT / "generator" / "generate_reference.py")], check=True)
+        subprocess.run([sys.executable, str(script)], check=True)
     ref = {}
     for r in csv.DictReader(open(ref_csv, encoding="utf-8")):
         ref.setdefault(r["table"], []).append(r)
@@ -308,7 +47,6 @@ def load_reference():
 
 
 def coord(pid_lat_lon, rng, bounds=BOUNDS):
-    """центр НП + нормальный шум σ∈[0.03,0.08]°; отклоняет выход за границы."""
     lat0, lon0 = pid_lat_lon
     while True:
         sig = rng.uniform(0.03, 0.08)
@@ -318,16 +56,13 @@ def coord(pid_lat_lon, rng, bounds=BOUNDS):
             return round(lat, 6), round(lon, 6)
 
 
-# Канонические умения: регистр названий приводится к самому частому варианту
-# в датасете, при равенстве — к варианту с заглавной буквы.
 SPECIAL_ABILITIES = {
     "Знаки Игни Аксий Ирден Квен Аард": ["Игни", "Аксий", "Ирден", "Квен", "Аард"],
 }
 
 
+# WITCH-001 перечисляет знаки через пробел
 def split_abilities(text):
-    """Список умений из строки датасета: разделитель — запятая;
-    особый случай WITCH-001 — перечисление через пробел."""
     t = (text or "").strip()
     if not t:
         return []
@@ -337,7 +72,6 @@ def split_abilities(text):
 
 
 def build_canon(rows):
-    """Канонические названия умений: самый частый вариант; при равенстве — с заглавной."""
     import collections
     variants = collections.defaultdict(collections.Counter)
     for row in rows:
@@ -351,8 +85,6 @@ def build_canon(rows):
     return canon
 
 
-# Генерация: исходные 260 записей переносятся как есть, остальные добираются
-# до total по профилю частот с координатами вокруг центров НП.
 def generate(total=TOTAL, seed=SEED, gc=None):
     rng = random.Random(seed)
     src_path = RAW / "witcher.csv" if (RAW / "witcher.csv").exists() else RAW / "witcher_clean.csv"
@@ -360,7 +92,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
 
     ref = load_reference()  # если reference.csv нет, его соберёт generate_reference.py
 
-    # Канонические умения: кэш, а если его нет — строим по датасету и сохраняем.
     canon_path = RAW / "abilities_canon.json"
     if canon_path.exists():
         canon = json.load(open(canon_path, encoding="utf-8"))
@@ -368,7 +99,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
         canon = build_canon(src_rows)
         json.dump(canon, open(canon_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
-    # Профиль (частоты типов, НП, фракций, произведений, опасности): кэш или подсчёт.
     profile_path = RAW / "witcher_profile.json"
     if profile_path.exists():
         profile = json.load(open(profile_path, encoding="utf-8"))
@@ -389,7 +119,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
         json.dump(profile, open(profile_path, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 
     type_id = {r["name"]: int(r["id"]) for r in ref["record_type"]}
-    type_name = {v: k for k, v in type_id.items()}
     cats_by_type = {}
     cat_owner = {}
     for r in ref["category"]:
@@ -418,7 +147,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                 out.append(name)
         return out
 
-    # Исходные 260 записей: id, координаты и тексты не меняются.
     for r in src_rows:
         tid = type_id[r["type"]]
         cid = next(c for c, n in cats_by_type[tid] if n == r["category"])
@@ -436,7 +164,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
 
     n_new = total - len(records)
 
-    # пулы частот из профиля
     def pool(counts, scale=1):
         out = []
         for k, n in counts.items():
@@ -451,7 +178,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
     top_equip = [equip_id[a] for a in ("Магия", "Когти", "Политика", "Меч", "Полёт", "яд", "Знания") if a in equip_id]
     images = [int(r["id"]) for r in ref["image"]]
 
-    # ≥100 записей на НП: добираем по каждому НП
     need_slots = []
     for pid, name, _lat, _lon in place_rows:
         need = max(0, 100 - profile["by_place"][name])
@@ -460,7 +186,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
     need_slots += [place_rows[i % len(place_rows)][0] for i in range(rest)]
     rng.shuffle(need_slots)
 
-    # новые записи
     new_rows = []
     num = 261
     for i in range(n_new):
@@ -482,9 +207,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
             _tname=tname, _cname=cname, _pname=next(n for p, n, _, _ in place_rows if p == pid),
         ))
 
-    # Тексты новых записей — только через GigaChat: запросы параллельно батчами,
-    # ответы кэшируются. Шаблонных текстов нет: если модель не вернула текст,
-    # запись не попадает в результат и запуск завершается ошибкой.
     cache_path = DATA / "gigachat_cache.json"
     cache = json.load(open(cache_path, encoding="utf-8")) if cache_path.exists() else {}
 
@@ -504,14 +226,11 @@ def generate(total=TOTAL, seed=SEED, gc=None):
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         batch_size = max(1, int(env_get("GIGACHAT_BATCH") or 20))
-        # У GigaChat лимит одновременных потоков на client_id: у физлиц (PERS) — 1,
-        # у юрлиц (B2B/CORP) — 10. Поэтому по умолчанию один поток; для B2B/CORP
-        # можно задать GIGACHAT_WORKERS=10. При 429 число потоков сжимается до 1 само.
+        # у физлиц (PERS) лимит — 1 поток, у юрлиц — 10; при 429 потоки сжимаются до 1
         workers = max(1, int(env_get("GIGACHAT_WORKERS") or 1))
         max_retries = max(0, int(env_get("GIGACHAT_RETRIES") or 2))
         rl_retries = max(1, int(env_get("GIGACHAT_RATELIMIT_RETRIES") or 8))
 
-        # Ограничитель одновременных запросов: при 429 сжимается до одного потока.
         class _Throttle:
             def __init__(self, limit):
                 self.limit = limit
@@ -554,9 +273,9 @@ def generate(total=TOTAL, seed=SEED, gc=None):
             return filled
 
         def run_batch(task):
-            start, batch_rows, items, key = task
+            start, batch_rows, items, key, requery = task
             if stop.is_set():
-                return start, key, batch_rows, None
+                return start, key, batch_rows, None, requery
             attempt = 0
             rl_attempt = 0
             while True:
@@ -566,9 +285,8 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                         got = gc.batch(items)
                     finally:
                         throttle.release()
-                    return start, key, batch_rows, got
+                    return start, key, batch_rows, got, requery
                 except GigaChatRateLimit as e:
-                    # 429 — не сбой, а лимит потоков: ждём и повторяем, сжимая параллелизм
                     rl_attempt += 1
                     throttle.shrink()
                     with stats_lock:
@@ -582,7 +300,7 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                             if stats["error"] is None:
                                 stats["error"] = str(e)
                                 print(f"[GigaChat] батч {start}: {e}", file=sys.stderr)
-                        return start, key, batch_rows, None
+                        return start, key, batch_rows, None, requery
                     delay = min(60.0, (e.retry_after or 0) or min(60.0, 2.0 ** min(rl_attempt, 6)))
                     time.sleep(delay + random.uniform(0, 1.0))
                 except GigaChatFatalError as e:
@@ -592,8 +310,8 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                             stats["error"] = str(e)
                             print(f"[GigaChat] {e}", file=sys.stderr)
                     stop.set()
-                    return start, key, batch_rows, None
-                except Exception as e:                                  # noqa: BLE001
+                    return start, key, batch_rows, None, requery
+                except Exception as e:
                     attempt += 1
                     if attempt > max_retries:
                         with stats_lock:
@@ -601,19 +319,42 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                             if stats["error"] is None:
                                 stats["error"] = str(e)
                                 print(f"[GigaChat] батч {start}: {e}", file=sys.stderr)
-                        return start, key, batch_rows, None
+                        return start, key, batch_rows, None, requery
                     time.sleep(1.0 * attempt)
 
-        # сначала — то, что уже лежит в кэше (без сети)
+        def single_key(item):
+            return json.dumps([item], ensure_ascii=False)
+
+        # кэш может быть неполным: недостающее берём из точечных доборов,
+        # а если их нет — батч перезапрашивается заново
         tasks = []
+        incomplete_requery = 0
         for start in range(0, n_api, batch_size):
             batch_rows = new_rows[start:start + batch_size]
             items = [(r["_tname"], r["_cname"], r["_pname"]) for r in batch_rows]
             key = json.dumps(items, ensure_ascii=False)
             if key in cache:
-                stats["cached"] += apply_pairs(batch_rows, cache[key])
-            else:
-                tasks.append((start, batch_rows, items, key))
+                filled = apply_pairs(batch_rows, cache[key])
+                for r, item in zip(batch_rows, items):
+                    if "name" not in r and single_key(item) in cache:
+                        pair = cache[single_key(item)][0]
+                        if pair and pair[0] and pair[1]:
+                            r["name"], r["description"] = pair[0].strip(), pair[1].strip()
+                            filled += 1
+                if filled == len(batch_rows):
+                    stats["cached"] += filled
+                    continue
+                incomplete_requery += 1
+                for r in batch_rows:
+                    r.pop("name", None)
+                    r.pop("description", None)
+                # старую запись в кэше не трогаем до успешного перезапроса
+                tasks.append((start, batch_rows, items, key, True))
+                continue
+            tasks.append((start, batch_rows, items, key, False))
+        if incomplete_requery:
+            print(f"[GigaChat] в кэше {incomplete_requery} батч(ей) с пропусками — перезапрашиваю их",
+                  file=sys.stderr)
 
         total_tasks = len(tasks)
         done_tasks = 0
@@ -621,8 +362,7 @@ def generate(total=TOTAL, seed=SEED, gc=None):
         if tasks:
             print(f"[GigaChat] запросов к API: {total_tasks} батчей по {batch_size} "
                   f"({n_api} записей), потоков: {workers}", file=sys.stderr)
-            # Пул живёт, пока не опустеет план: при фатальной ошибке (неверный ключ)
-            # оставшиеся батчи отменяются, а не выполняются вхолостую.
+            # при фатальной ошибке оставшиеся батчи отменяются
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 pending = {}
                 it = iter(tasks)
@@ -634,11 +374,10 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                 while pending:
                     done_fut = next(as_completed(list(pending)))
                     pending.pop(done_fut, None)
-                    start, key, batch_rows, got = done_fut.result()
+                    start, key, batch_rows, got, requery = done_fut.result()
                     done_tasks += 1
                     if not stats["fatal"] and stats["failed"] >= 25 and stats["done"] + stats["cached"] == 0:
-                        # 25 батчей подряд не прошли и ничего ещё не получено —
-                        # API недоступен или не подходит ключ/модель: дальше не мучаем сеть
+                        # 25 батчей подряд с ошибкой и ничего не получено — прекращаем
                         with stats_lock:
                             stats["fatal"] = True
                             stats["error"] = (f"первые {stats['failed']} батчей подряд завершились ошибкой; "
@@ -651,23 +390,12 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                     if got is not None:
                         with cache_lock:
                             cache[key] = got
-                            # кэш пишется не чаще раза в 5 секунд (иначе файл переписывается
-                            # тысячи раз и прогон тормозит), плюс финальная запись ниже
+                            # кэш пишется не чаще раза в 5 секунд, плюс финальная запись ниже
                             if time.time() - cache_state["last_save"] >= 5:
                                 json.dump(cache, open(cache_path, "w", encoding="utf-8"),
                                           ensure_ascii=False, indent=0)
                                 cache_state["last_save"] = time.time()
                         stats["done"] += apply_pairs(batch_rows, got)
-                        # недополученные строки батча добираем отдельным точечным запросом
-                        missing_rows = [r for r in batch_rows if "name" not in r]
-                        for r in missing_rows:
-                            try:
-                                pair = gc.batch([(r["_tname"], r["_cname"], r["_pname"])])[0]
-                            except Exception:                          # noqa: BLE001
-                                pair = None
-                            if pair and pair[0] and pair[1]:
-                                r["name"], r["description"] = pair[0].strip(), pair[1].strip()
-                                stats["done"] += 1
                     now = time.time()
                     if now - last_report >= 5 or done_tasks == total_tasks:
                         done_so_far = stats["cached"] + stats["done"]
@@ -676,10 +404,52 @@ def generate(total=TOTAL, seed=SEED, gc=None):
                               file=sys.stderr)
                         last_report = now
 
+        # точечный добор: недостающие строки запрашиваем по одной, ответ — в кэш
+        # под отдельным ключом, чтобы пережить перезапуск
+        missing_rows = [r for r in new_rows if "name" not in r]
+        if missing_rows and not stats["fatal"]:
+            print(f"[GigaChat] точечный добор пропущенных строк: {len(missing_rows)}", file=sys.stderr)
+            still_missing = 0
+            for r in missing_rows:
+                item = (r["_tname"], r["_cname"], r["_pname"])
+                pair = None
+                for rl_attempt in range(0, rl_retries + 1):
+                    try:
+                        throttle.acquire()
+                        try:
+                            pair = gc.batch([item])[0]
+                        finally:
+                            throttle.release()
+                        break
+                    except GigaChatRateLimit as e:
+                        if rl_attempt >= rl_retries:
+                            break
+                        delay = min(60.0, (e.retry_after or 0) or min(60.0, 2.0 ** min(rl_attempt + 1, 6)))
+                        time.sleep(delay + random.uniform(0, 1.0))
+                    except GigaChatFatalError as e:
+                        with stats_lock:
+                            if not stats["fatal"]:
+                                stats["fatal"] = True
+                                stats["error"] = str(e)
+                                print(f"[GigaChat] {e}", file=sys.stderr)
+                        break
+                    except Exception:
+                        break
+                if pair and pair[0] and pair[1]:
+                    r["name"], r["description"] = pair[0].strip(), pair[1].strip()
+                    stats["done"] += 1
+                    with cache_lock:
+                        cache[single_key(item)] = [pair]
+                else:
+                    still_missing += 1
+                if stats["fatal"]:
+                    break
+            print(f"[GigaChat] точечный добор: получено {len(missing_rows) - still_missing}, "
+                  f"не удалось {still_missing}", file=sys.stderr)
+
         if cache:
             json.dump(cache, open(cache_path, "w", encoding="utf-8"),
                       ensure_ascii=False, indent=0)
-        # тексты, взятые из кэша, — тоже через GigaChat (получены в прошлом запуске)
         gc_done = stats["done"] + stats["cached"]
         gc_failed_batches = stats["failed"]
         gc_error = stats["error"]
@@ -688,7 +458,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
 
     for r in new_rows:
         if "name" not in r:
-            # текста от GigaChat нет — запись не включается (запуск завершится ошибкой)
             continue
         r["name_orig"] = ""
         records.append({k: r[k] for k in ("id", "record_type_id", "category_id", "place_id",
@@ -714,8 +483,6 @@ def generate(total=TOTAL, seed=SEED, gc=None):
     return records, rec_equip, ref, new_rows, stats_out
 
 
-# Валидация перед записью: id, внешние ключи, составной ключ категории,
-# границы координат, диапазон danger_level, минимум 100 записей на НП.
 def validate(records, rec_equip, ref):
     errs = []
     type_ids = {int(r["id"]) for r in ref["record_type"]}
@@ -779,6 +546,7 @@ def validate(records, rec_equip, ref):
 
 
 def main():
+    _safe_console()
     ap = argparse.ArgumentParser(
         description="Генерация 50 000 записей «Ведьмак × Республика Коми» с валидацией. "
                     "Тексты новых записей создаются через GigaChat API (Sber); "

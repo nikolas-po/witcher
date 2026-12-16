@@ -1,0 +1,22 @@
+Sort  (cost=1417.57..1418.08 rows=206 width=80) (actual time=16.269..16.511 rows=1923 loops=1)
+  Sort Key: (round(((('12742017.5428'::double precision * asin(sqrt((power(sin((radians((r.lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(r.lat))) * power(sin((radians((r.lon - place.lon)) / '2'::double precision)), '2'::double precision)))))))::numeric / 1000.0), 3)), r.id
+  Sort Method: quicksort  Memory: 317kB
+  Buffers: shared hit=1117
+  ->  Nested Loop  (cost=203.73..1409.65 rows=206 width=80) (actual time=1.492..14.710 rows=1923 loops=1)
+        Buffers: shared hit=1111
+        ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=16) (actual time=0.023..0.027 rows=1 loops=1)
+              Filter: ((name)::text = 'Сыктывкар'::text)
+              Rows Removed by Filter: 25
+              Buffers: shared hit=1
+        ->  Bitmap Heap Scan on record r  (cost=203.73..1394.42 rows=206 width=64) (actual time=1.413..9.106 rows=1923 loops=1)
+              Recheck Cond: ((lat >= (place.lat - '0.2250549220323563'::double precision)) AND (lat <= (place.lat + '0.2250549220323563'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.003924015291588813'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.003924015291588813'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))))
+              Filter: (('12742017.5428'::double precision * asin(sqrt((power(sin((radians((lat - place.lat)) / '2'::double precision)), '2'::double precision) + ((cos(radians(place.lat)) * cos(radians(lat))) * power(sin((radians((lon - place.lon)) / '2'::double precision)), '2'::double precision)))))) <= '25000'::double precision)
+              Heap Blocks: exact=1079
+              Buffers: shared hit=1110
+              ->  Bitmap Index Scan on idx_record_lat_lon  (cost=0.00..203.67 rows=617 width=0) (actual time=1.187..1.187 rows=1923 loops=1)
+                    Index Cond: ((lat >= (place.lat - '0.2250549220323563'::double precision)) AND (lat <= (place.lat + '0.2250549220323563'::double precision)) AND (lon >= (place.lon - (degrees(asin(LEAST('1'::double precision, ('0.003924015291588813'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))) AND (lon <= (place.lon + (degrees(asin(LEAST('1'::double precision, ('0.003924015291588813'::double precision / cos(radians(place.lat)))))) * '1.001'::double precision))))
+                    Buffers: shared hit=31
+Planning:
+  Buffers: shared hit=428
+Planning Time: 20.311 ms
+Execution Time: 16.893 ms

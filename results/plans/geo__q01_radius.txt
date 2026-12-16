@@ -1,0 +1,19 @@
+Sort  (cost=22007.91..22012.27 rows=1745 width=79) (actual time=27.884..28.105 rows=1923 loops=1)
+  Sort Key: (round(((st_distance(r.geom, place.geom, false) / '1000'::double precision))::numeric, 3)), r.id
+  Sort Method: quicksort  Memory: 317kB
+  Buffers: shared hit=1975
+  ->  Nested Loop  (cost=0.40..21913.95 rows=1745 width=79) (actual time=9.534..26.216 rows=1923 loops=1)
+        Buffers: shared hit=1969
+        ->  Seq Scan on place  (cost=0.00..1.32 rows=1 width=32) (actual time=0.020..0.025 rows=1 loops=1)
+              Filter: ((name)::text = 'Сыктывкар'::text)
+              Rows Removed by Filter: 25
+              Buffers: shared hit=1
+        ->  Index Scan using sp_record_geom on record r  (cost=0.40..86.99 rows=5 width=79) (actual time=9.430..18.967 rows=1923 loops=1)
+              Index Cond: (geom && _st_expand(place.geom, '25000'::double precision))
+              Filter: st_dwithin(geom, place.geom, '25000'::double precision, false)
+              Rows Removed by Filter: 5
+              Buffers: shared hit=1968
+Planning:
+  Buffers: shared hit=506
+Planning Time: 22.386 ms
+Execution Time: 28.877 ms
