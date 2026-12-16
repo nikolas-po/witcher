@@ -2,6 +2,7 @@ variant=geo
 records=50000
 record_equipment=149737
 municipality=20
+load_seconds=13.510
 db_size_bytes=63824675
 db_size_pretty=61 MB
 postgresql=14.5
