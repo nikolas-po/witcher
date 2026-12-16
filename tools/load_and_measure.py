@@ -136,7 +136,7 @@ def load(db, variant):
             print(f'[load] в базе {count} записей; загрузка пропущена')
             return None
         raise RuntimeError('Обнаружена существующая пустая схема. Для первоначальной загрузки используйте новую пустую базу.')
-    # Никакого TRUNCATE и повторного применения DDL с игнорированием ошибок.
+    # Первоначальная загрузка допускается только в пустую базу.
     extra = db.scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename<>'spatial_ref_sys';")
     if int(extra):
         raise RuntimeError('Для загрузки нужна пустая база; существующие таблицы не изменены')

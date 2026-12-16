@@ -199,7 +199,7 @@ ALTER TABLE public.municipality OWNER TO postgres;
 
 CREATE TABLE public.municipality_edge (
     municipality_id smallint NOT NULL,
-    ring smallint NOT NULL,
+    ring_no integer NOT NULL,
     seq smallint NOT NULL,
     x1 double precision NOT NULL,
     y1 double precision NOT NULL,
@@ -207,7 +207,7 @@ CREATE TABLE public.municipality_edge (
     y2 double precision NOT NULL,
     ymin double precision GENERATED ALWAYS AS (LEAST(y1, y2)) STORED,
     ymax double precision GENERATED ALWAYS AS (GREATEST(y1, y2)) STORED,
-    CONSTRAINT chk_municipality_edge_ring CHECK ((ring = ANY (ARRAY[0, 1])))
+    polygon_no integer DEFAULT 0 NOT NULL
 );
 
 
@@ -263,6 +263,22 @@ COMMENT ON COLUMN public.place.lon IS 'Долгота центра НП';
 
 COMMENT ON COLUMN public.place.lat IS 'Широта центра НП';
 
+
+--
+-- Name: project_meta; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.project_meta (
+    version text NOT NULL,
+    variant text NOT NULL,
+    dataset_hashes text NOT NULL,
+    origin text NOT NULL,
+    migrated_at timestamp with time zone NOT NULL,
+    migration_seconds_before_commit double precision NOT NULL
+);
+
+
+ALTER TABLE public.project_meta OWNER TO postgres;
 
 --
 -- Name: race; Type: TABLE; Schema: public; Owner: postgres
@@ -336,7 +352,6 @@ COMMENT ON COLUMN public.rank.name IS 'Название титула: корол
 
 CREATE TABLE public.record (
     id character varying(12) NOT NULL,
-    record_type_id smallint NOT NULL,
     category_id smallint NOT NULL,
     place_id smallint NOT NULL,
     faction_id smallint NOT NULL,
@@ -370,13 +385,6 @@ COMMENT ON TABLE public.record IS 'Запись предметной облас�
 --
 
 COMMENT ON COLUMN public.record.id IS 'Уникальный ключ для записи (WITCH-001…); исходные сохраняются, новые продолжают нумерацию';
-
-
---
--- Name: COLUMN record.record_type_id; Type: COMMENT; Schema: public; Owner: postgres
---
-
-COMMENT ON COLUMN public.record.record_type_id IS 'Тип записи (record_type.id)';
 
 
 --
@@ -602,19 +610,19 @@ ALTER TABLE ONLY public.image
 
 
 --
+-- Name: municipality_edge municipality_edge_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.municipality_edge
+    ADD CONSTRAINT municipality_edge_pkey PRIMARY KEY (municipality_id, polygon_no, ring_no, seq);
+
+
+--
 -- Name: municipality municipality_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.municipality
     ADD CONSTRAINT municipality_pkey PRIMARY KEY (id);
-
-
---
--- Name: municipality_edge pk_municipality_edge; Type: CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.municipality_edge
-    ADD CONSTRAINT pk_municipality_edge PRIMARY KEY (municipality_id, ring, seq);
 
 
 --
@@ -631,6 +639,14 @@ ALTER TABLE ONLY public.record_equipment
 
 ALTER TABLE ONLY public.place
     ADD CONSTRAINT place_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_meta project_meta_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.project_meta
+    ADD CONSTRAINT project_meta_pkey PRIMARY KEY (version);
 
 
 --
@@ -889,13 +905,6 @@ CREATE INDEX idx_record_rank_id ON public.record USING btree (rank_id);
 
 
 --
--- Name: idx_record_record_type_id; Type: INDEX; Schema: public; Owner: postgres
---
-
-CREATE INDEX idx_record_record_type_id ON public.record USING btree (record_type_id);
-
-
---
 -- Name: idx_record_work_id; Type: INDEX; Schema: public; Owner: postgres
 --
 
@@ -932,14 +941,6 @@ ALTER TABLE ONLY public.municipality_edge
 
 ALTER TABLE ONLY public.record
     ADD CONSTRAINT fk_record_category FOREIGN KEY (category_id) REFERENCES public.category(id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: record fk_record_category_type; Type: FK CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.record
-    ADD CONSTRAINT fk_record_category_type FOREIGN KEY (record_type_id, category_id) REFERENCES public.category(record_type_id, id) ON UPDATE CASCADE ON DELETE RESTRICT;
 
 
 --
@@ -996,14 +997,6 @@ ALTER TABLE ONLY public.record
 
 ALTER TABLE ONLY public.record
     ADD CONSTRAINT fk_record_rank FOREIGN KEY (rank_id) REFERENCES public.rank(id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: record fk_record_record_type; Type: FK CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.record
-    ADD CONSTRAINT fk_record_record_type FOREIGN KEY (record_type_id) REFERENCES public.record_type(id) ON UPDATE CASCADE ON DELETE RESTRICT;
 
 
 --

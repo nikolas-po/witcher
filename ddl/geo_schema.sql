@@ -213,7 +213,7 @@ CREATE TABLE public.place (
     name character varying(100) NOT NULL,
     lon double precision NOT NULL,
     lat double precision NOT NULL,
-    geom public.geography(Point,4326) NOT NULL,
+    geom public.geography(Point,4326) GENERATED ALWAYS AS ((public.st_setsrid(public.st_makepoint(lon, lat), 4326))::public.geography) STORED NOT NULL,
     CONSTRAINT chk_place_lat_range CHECK (((lat >= (59.5767)::double precision) AND (lat <= (67.5212)::double precision))),
     CONSTRAINT chk_place_lon_range CHECK (((lon >= (47.9267)::double precision) AND (lon <= (64.0467)::double precision)))
 );
@@ -257,11 +257,20 @@ COMMENT ON COLUMN public.place.lat IS 'Широта центра НП';
 
 
 --
--- Name: COLUMN place.geom; Type: COMMENT; Schema: public; Owner: postgres
+-- Name: project_meta; Type: TABLE; Schema: public; Owner: postgres
 --
 
-COMMENT ON COLUMN public.place.geom IS 'Точка НП; только в dataset_geo';
+CREATE TABLE public.project_meta (
+    version text NOT NULL,
+    variant text NOT NULL,
+    dataset_hashes text NOT NULL,
+    origin text NOT NULL,
+    migrated_at timestamp with time zone NOT NULL,
+    migration_seconds_before_commit double precision NOT NULL
+);
 
+
+ALTER TABLE public.project_meta OWNER TO postgres;
 
 --
 -- Name: race; Type: TABLE; Schema: public; Owner: postgres
@@ -335,7 +344,6 @@ COMMENT ON COLUMN public.rank.name IS 'Название титула: корол
 
 CREATE TABLE public.record (
     id character varying(12) NOT NULL,
-    record_type_id smallint NOT NULL,
     category_id smallint NOT NULL,
     place_id smallint NOT NULL,
     faction_id smallint NOT NULL,
@@ -349,7 +357,7 @@ CREATE TABLE public.record (
     danger_level smallint NOT NULL,
     lat double precision NOT NULL,
     lon double precision NOT NULL,
-    geom public.geography(Point,4326) NOT NULL,
+    geom public.geography(Point,4326) GENERATED ALWAYS AS ((public.st_setsrid(public.st_makepoint(lon, lat), 4326))::public.geography) STORED NOT NULL,
     CONSTRAINT chk_record_danger_level_range CHECK (((danger_level >= 1) AND (danger_level <= 5))),
     CONSTRAINT chk_record_lat_range CHECK (((lat >= (59.5767)::double precision) AND (lat <= (67.5212)::double precision))),
     CONSTRAINT chk_record_lon_range CHECK (((lon >= (47.9267)::double precision) AND (lon <= (64.0467)::double precision)))
@@ -370,13 +378,6 @@ COMMENT ON TABLE public.record IS 'Запись предметной облас�
 --
 
 COMMENT ON COLUMN public.record.id IS 'Уникальный ключ для записи (WITCH-001…); исходные сохраняются, новые продолжают нумерацию';
-
-
---
--- Name: COLUMN record.record_type_id; Type: COMMENT; Schema: public; Owner: postgres
---
-
-COMMENT ON COLUMN public.record.record_type_id IS 'Тип записи (record_type.id)';
 
 
 --
@@ -468,13 +469,6 @@ COMMENT ON COLUMN public.record.lat IS 'Широта записи (центр Н
 --
 
 COMMENT ON COLUMN public.record.lon IS 'Долгота записи';
-
-
---
--- Name: COLUMN record.geom; Type: COMMENT; Schema: public; Owner: postgres
---
-
-COMMENT ON COLUMN public.record.geom IS 'Точка записи; только в dataset_geo';
 
 
 --
@@ -630,6 +624,14 @@ ALTER TABLE ONLY public.record_equipment
 
 ALTER TABLE ONLY public.place
     ADD CONSTRAINT place_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_meta project_meta_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.project_meta
+    ADD CONSTRAINT project_meta_pkey PRIMARY KEY (version);
 
 
 --
@@ -881,13 +883,6 @@ CREATE INDEX idx_record_rank_id ON public.record USING btree (rank_id);
 
 
 --
--- Name: idx_record_record_type_id; Type: INDEX; Schema: public; Owner: postgres
---
-
-CREATE INDEX idx_record_record_type_id ON public.record USING btree (record_type_id);
-
-
---
 -- Name: idx_record_work_id; Type: INDEX; Schema: public; Owner: postgres
 --
 
@@ -947,14 +942,6 @@ ALTER TABLE ONLY public.record
 
 
 --
--- Name: record fk_record_category_type; Type: FK CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.record
-    ADD CONSTRAINT fk_record_category_type FOREIGN KEY (record_type_id, category_id) REFERENCES public.category(record_type_id, id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
 -- Name: record_equipment fk_record_equipment_equipment; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
@@ -1008,14 +995,6 @@ ALTER TABLE ONLY public.record
 
 ALTER TABLE ONLY public.record
     ADD CONSTRAINT fk_record_rank FOREIGN KEY (rank_id) REFERENCES public.rank(id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: record fk_record_record_type; Type: FK CONSTRAINT; Schema: public; Owner: postgres
---
-
-ALTER TABLE ONLY public.record
-    ADD CONSTRAINT fk_record_record_type FOREIGN KEY (record_type_id) REFERENCES public.record_type(id) ON UPDATE CASCADE ON DELETE RESTRICT;
 
 
 --
